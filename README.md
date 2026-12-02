@@ -43,6 +43,11 @@ daily question, spicy questions (off by default), answer-to-reveal, question on 
 caption on widget, days together, doodle streak, thinking-of-you hearts, stroke replay,
 memories gallery, notifications, background sync.
 
+## Also in this repo
+
+[`checkin/`](checkin/README.md) is a separate app that checks you in on RazorpayX Payroll every work
+morning: when you reach the office, or at a set deadline wherever you are.
+
 ## Build
 
 ```
@@ -50,4 +55,4 @@ memories gallery, notifications, background sync.
 ./gradlew recordRoborazziDebug   # run tests and re-render app/screenshots
 ```
 
-GitHub Actions does both on every push and attaches the APK and the screenshots to the run.
+GitHub Actions does both on every push, for both apps, and attaches the APKs and the screenshots to the run.

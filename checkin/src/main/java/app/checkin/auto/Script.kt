@@ -1,0 +1,163 @@
+package app.checkin.auto
+
+/**
+ * One look at the Razorpay page, run in the WebView every second or so. It works out which screen
+ * is showing (login, OTP, dashboard, already checked in) from what a person would see — field types,
+ * placeholders and button labels — rather than from Razorpay's internal class names, so it keeps
+ * working when their markup changes. It does at most one thing per call and reports what it did.
+ *
+ * `__CFG__` is replaced with a JSON object: email, password, otp, buttons[], dryRun, clicked, nav,
+ * tries (how many times a login was already submitted).
+ */
+internal object Script {
+    val STEP = """
+(function (cfg) {
+  try {
+    var norm = function (s) { return (s || '').toLowerCase().replace(/[^a-z]/g, ''); };
+    var shown = function (el) {
+      if (!el || !el.isConnected) return false;
+      for (var e = el; e && e.nodeType === 1; e = e.parentElement) {
+        var cs = getComputedStyle(e);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+        if (e.getAttribute('aria-hidden') === 'true') return false;
+      }
+      return true;
+    };
+    var enabled = function (el) { return !el.disabled && el.getAttribute('aria-disabled') !== 'true'; };
+    var arr = function (list) { return Array.prototype.slice.call(list); };
+    var setVal = function (el, v) {
+      var proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      el.focus();
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    var submitFrom = function (el) {
+      var f = el.form || (el.closest && el.closest('form'));
+      if (f) { if (f.requestSubmit) f.requestSubmit(); else f.submit(); return; }
+      ['keydown', 'keypress', 'keyup'].forEach(function (t) {
+        el.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+      });
+    };
+    var label = function (el) {
+      return norm(el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('title') || '');
+    };
+    var raw = function (el) { return (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 40); };
+    var attrs = function (i) {
+      return [i.name, i.id, i.placeholder, i.getAttribute('autocomplete'), i.getAttribute('aria-label'),
+        i.getAttribute('inputmode'), i.type].join(' ').toLowerCase();
+    };
+    var clickables = arr(document.querySelectorAll(
+      'button, a, [role="button"], [role="menuitem"], [role="tab"], [role="link"], input[type="submit"], input[type="button"]'
+    )).filter(shown);
+    var is = function (el, words) {
+      var l = label(el);
+      return words.some(function (w) { return l === w || l === w + 'now'; });
+    };
+    // first word wins, so earlier words in a list are preferred
+    var find = function (words, all) {
+      for (var k = 0; k < words.length; k++) {
+        for (var j = 0; j < clickables.length; j++) {
+          var b = clickables[j];
+          if (is(b, [words[k]]) && (all || enabled(b))) return b;
+        }
+      }
+      return null;
+    };
+    var text = ((document.body && document.body.innerText) || '').toLowerCase();
+
+    var IN = cfg.buttons.map(norm).filter(Boolean);
+    var OUT = IN.map(function (w) { return w.replace(/in$/, 'out'); });
+    var inBtn = find(IN), inAny = find(IN, true), outBtn = find(OUT, true);
+
+    // 1. already checked in?
+    var doneText = /checked[ -]?in (at|successfully|since)|you('ve| have) (already )?checked[ -]?in|check[ -]?in (was )?successful|clocked in at|punched in at/.test(text);
+    if (!inAny && (outBtn || doneText)) {
+      return { s: 'done', d: outBtn ? 'Razorpay now shows "' + raw(outBtn) + '"' : 'Razorpay says you are checked in' };
+    }
+
+    // 2. a confirm dialog after we tapped check-in
+    if (cfg.clicked) {
+      var dialogs = arr(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], .modal')).filter(shown);
+      var dlg = dialogs[dialogs.length - 1];
+      if (dlg) {
+        var ok = arr(dlg.querySelectorAll('button, [role="button"]')).filter(function (b) {
+          return shown(b) && enabled(b) && (is(b, IN) || is(b, ['confirm', 'yes', 'ok', 'okay', 'submit', 'proceed', 'continue']));
+        })[0];
+        if (ok) { ok.click(); return { s: 'confirm', d: raw(ok) }; }
+      }
+    }
+
+    // 3. the check-in button itself
+    if (inBtn) {
+      inBtn.scrollIntoView({ block: 'center' });
+      if (cfg.dryRun) {
+        inBtn.style.outline = '4px solid #E53935';
+        inBtn.style.outlineOffset = '2px';
+        return { s: 'found', d: raw(inBtn) };
+      }
+      inBtn.click();
+      return { s: 'clicked', d: raw(inBtn) };
+    }
+    if (inAny) return { s: 'disabled', d: raw(inAny) };
+
+    // 4. login and OTP screens
+    var inputs = arr(document.querySelectorAll('input, textarea')).filter(function (i) {
+      return shown(i) && ['hidden', 'checkbox', 'radio', 'submit', 'button', 'file', 'search'].indexOf((i.type || '').toLowerCase()) < 0;
+    });
+    var pass = inputs.filter(function (i) { return (i.type || '').toLowerCase() === 'password'; })[0];
+    var email = inputs.filter(function (i) {
+      var t = (i.type || '').toLowerCase();
+      return t === 'email' || (t !== 'password' && /e-?mail|user|login/.test(attrs(i)));
+    })[0];
+    if (!email && pass) email = inputs.filter(function (i) { return i !== pass && /text|email/.test((i.type || 'text').toLowerCase()); })[0];
+    var otpWords = /otp|one[ -]time|verification code|verify/.test(text);
+    var boxes = inputs.filter(function (i) { return i.maxLength === 1; });
+    var otpField = inputs.filter(function (i) {
+      return (i.type || '').toLowerCase() !== 'email' && /otp|one-time|one time|verification|\bcode\b|\bpin\b/.test(attrs(i));
+    })[0];
+    if (!otpField && !email && otpWords && inputs.length === 1) otpField = inputs[0];
+
+    if (/invalid otp|incorrect otp|otp (is )?(invalid|incorrect|expired)|wrong otp/.test(text) && cfg.otp) return { s: 'bad_otp' };
+    if (otpField || boxes.length >= 4) {
+      if (!cfg.otp) return { s: 'otp' };
+      if (boxes.length >= 4) boxes.forEach(function (b, k) { setVal(b, cfg.otp.charAt(k) || ''); });
+      else setVal(otpField, cfg.otp);
+      var go = find(['verify', 'verifyotp', 'verifyandproceed', 'verifyandlogin', 'submit', 'continue', 'login', 'signin', 'proceed', 'confirm', 'next']);
+      if (go) go.click(); else submitFrom(otpField || boxes[boxes.length - 1]);
+      return { s: 'otp_sent' };
+    }
+
+    if (pass) {
+      if (/invalid|incorrect|wrong|does ?n.t match|not match/.test(text) && /password|credential/.test(text) && cfg.tries > 0) return { s: 'bad_login' };
+      if (!cfg.email || !cfg.password) return { s: 'no_creds' };
+      if (email && email.value !== cfg.email) setVal(email, cfg.email);
+      setVal(pass, cfg.password);
+      var login = find(['login', 'signin', 'loginwithpassword', 'continue', 'next', 'submit', 'proceed']);
+      if (login) login.click(); else submitFrom(pass);
+      return { s: 'login' };
+    }
+    if (email && /log ?in|sign ?in/.test(text)) {
+      if (!cfg.email) return { s: 'no_creds' };
+      if (email.value !== cfg.email) setVal(email, cfg.email);
+      var next = find(['loginwithpassword', 'usepassword', 'continue', 'next', 'proceed', 'login', 'signin']);
+      if (next) next.click(); else submitFrom(email);
+      return { s: 'email' };
+    }
+
+    // 5. maybe the button lives on the attendance page
+    if (cfg.nav) {
+      var nav = find(['attendance', 'myattendance', 'attendanceandleave', 'attendanceleave']);
+      if (nav) { nav.click(); return { s: 'nav', d: raw(nav) }; }
+    }
+    return {
+      s: 'wait',
+      d: (document.title || '') + ' ' + location.pathname,
+      b: clickables.map(raw).filter(Boolean).slice(0, 30).join(' | ')
+    };
+  } catch (e) {
+    return { s: 'error', d: String(e) };
+  }
+})(__CFG__)
+"""
+}

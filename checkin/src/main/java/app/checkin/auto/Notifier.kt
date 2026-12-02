@@ -1,0 +1,89 @@
+package app.checkin.auto
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import app.checkin.MainActivity
+import app.checkin.R
+
+object Notifier {
+    private const val DONE = "checked-in"
+    private const val PROBLEM = "needs-you"
+    private const val WORKING = "working"
+    private const val ID_DONE = 1
+    private const val ID_PROBLEM = 2
+    const val ID_WORKING = 3
+
+    private fun channels(context: Context): NotificationManager {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(DONE, "Checked in", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "Tells you when the app has checked you in on Razorpay"
+        })
+        nm.createNotificationChannel(NotificationChannel(PROBLEM, "Needs you", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "The app could not check you in and you should do it yourself"
+        })
+        nm.createNotificationChannel(NotificationChannel(WORKING, "Checking in", NotificationManager.IMPORTANCE_LOW).apply {
+            description = "Shown for the minute or so while a check-in runs"
+            setShowBadge(false)
+        })
+        return nm
+    }
+
+    private fun open(context: Context, browser: Boolean) = PendingIntent.getActivity(
+        context, if (browser) 1 else 0,
+        Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN_RAZORPAY, browser)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun allowed(context: Context) = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    fun working(context: Context, text: String): Notification {
+        channels(context)
+        return NotificationCompat.Builder(context, WORKING)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Checking you in")
+            .setContentText(text)
+            .setContentIntent(open(context, false))
+            .setOngoing(true).setSilent(true)
+            .setProgress(0, 0, true)
+            .build()
+    }
+
+    fun updateWorking(context: Context, text: String) {
+        if (allowed(context)) channels(context).notify(ID_WORKING, working(context, text))
+    }
+
+    fun checkedIn(context: Context, title: String, text: String) {
+        if (!allowed(context)) return
+        val nm = channels(context)
+        nm.cancel(ID_PROBLEM)
+        nm.notify(ID_DONE, NotificationCompat.Builder(context, DONE)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title).setContentText(text)
+            .setContentIntent(open(context, false)).setAutoCancel(true)
+            .build())
+    }
+
+    fun problem(context: Context, title: String, text: String) {
+        if (!allowed(context)) return
+        channels(context).notify(ID_PROBLEM, NotificationCompat.Builder(context, PROBLEM)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title).setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(open(context, true)).setAutoCancel(true)
+            .addAction(0, "Check in myself", open(context, true))
+            .setOnlyAlertOnce(true)
+            .build())
+    }
+}

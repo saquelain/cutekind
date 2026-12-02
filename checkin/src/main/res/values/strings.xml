@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Check-in</string>
+    <string name="otp_reader">Check-in: read the Razorpay OTP</string>
+</resources>

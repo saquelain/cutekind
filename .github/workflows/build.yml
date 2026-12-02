@@ -37,16 +37,27 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+      - name: Upload Check-in APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkin-debug-apk
+          path: checkin/build/outputs/apk/debug/checkin-debug.apk
+          if-no-files-found: error
+
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: screenshots
-          path: app/screenshots
+          path: |
+            app/screenshots
+            checkin/screenshots
 
       - name: Upload test report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: test-report
-          path: app/build/reports/tests
+          path: |
+            app/build/reports/tests
+            checkin/build/reports/tests

@@ -1,0 +1,223 @@
+package app.checkin.auto
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.net.Uri
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import app.checkin.data.Config
+import app.checkin.data.Creds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlin.coroutines.resume
+
+sealed interface Outcome {
+    val summary: String
+    data class CheckedIn(val already: Boolean, override val summary: String) : Outcome
+    /** Test run: the button was found and highlighted, not tapped. */
+    data class Found(override val summary: String) : Outcome
+    data class Failed(override val summary: String) : Outcome
+}
+
+/** A WebView set up like a normal browser, sharing its login cookies with every other one in the app. */
+object Web {
+    private const val DESKTOP_UA =
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun configure(web: WebView, cfg: Config) {
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            setGeolocationEnabled(true)
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            if (cfg.desktopSite) userAgentString = DESKTOP_UA
+        }
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(web, true)
+        }
+        // Razorpay may ask for the location when checking in: answer with the phone's own permission
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+                callback.invoke(origin, Locator.allowed(web.context), false)
+            }
+        }
+        web.webViewClient = WebViewClient()
+    }
+
+    /** A WebView that is never on screen, sized like a phone so the page lays out normally. */
+    fun offscreen(context: Context, cfg: Config): WebView = WebView(context).also {
+        configure(it, cfg)
+        val w = 1080
+        val h = 2340
+        it.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+        it.layout(0, 0, w, h)
+        it.onResume()
+        it.resumeTimers()
+    }
+
+    fun onRazorpay(url: String?): Boolean {
+        val host = runCatching { Uri.parse(url ?: "").host }.getOrNull()?.lowercase() ?: return false
+        return listOf("razorpay.com", "razorpayx.com").any { host == it || host.endsWith(".$it") }
+    }
+}
+
+/**
+ * Drives the Razorpay page to a check-in: logs in if needed, types the OTP from the email
+ * notification, taps the check-in button and waits until the page shows it worked.
+ */
+class Automator(
+    private val web: WebView,
+    private val cfg: Config,
+    private val creds: Creds?,
+    private val dryRun: Boolean,
+    private val say: (String) -> Unit,
+) {
+    private data class Step(val s: String, val d: String, val b: String)
+
+    private var pageLoads = 0
+    private var lastUrl = ""
+
+    suspend fun run(timeoutMillis: Long = 150_000): Outcome = withContext(Dispatchers.Main) {
+        try {
+            loop(timeoutMillis)
+        } finally {
+            CookieManager.getInstance().flush()
+        }
+    }
+
+    private suspend fun loop(timeoutMillis: Long): Outcome {
+        web.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                pageLoads++
+                if (url != lastUrl) { lastUrl = url; say("Page: ${short(url)}") }
+            }
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = false
+        }
+        say(if (dryRun) "Test run: opening ${short(cfg.url)} (won't tap Check in)" else "Opening ${short(cfg.url)}")
+        web.loadUrl(cfg.url)
+
+        val started = System.currentTimeMillis()
+        var until = started + timeoutMillis
+        var clicks = 0
+        var logins = 0
+        var otps = 0
+        var idle = 0
+        var greyed = 0
+        var goneAfterClick = 0
+        var navTried = false
+        var loginAt = 0L
+        var lastButtons = ""
+
+        while (System.currentTimeMillis() < until) {
+            delay(1500)
+            if (pageLoads == 0) continue
+            val r = step(otp = null, clicked = clicks > 0, nav = !navTried && clicks == 0 && idle >= 6, tries = logins)
+            when (r.s) {
+                "done" -> {
+                    say(r.d)
+                    return Outcome.CheckedIn(already = clicks == 0, summary = r.d)
+                }
+                "found" -> return Outcome.Found("Found the \"${r.d}\" button (outlined in red). A real run would tap it.")
+                "clicked" -> {
+                    clicks++
+                    say("Tapped \"${r.d}\"")
+                    if (clicks > 3) return Outcome.Failed("Tapped \"${r.d}\" 3 times but Razorpay never showed you as checked in")
+                    goneAfterClick = 0
+                    delay(2500)
+                }
+                "confirm" -> { say("Confirmed with \"${r.d}\""); delay(2500) }
+                "disabled" -> {
+                    greyed++
+                    if (clicks > 0 && greyed >= 4) return Outcome.CheckedIn(false, "Tapped Check in; the button is now greyed out")
+                    if (greyed >= 8) return Outcome.Failed("Razorpay's \"${r.d}\" button is greyed out, so it can't be tapped")
+                }
+                "login", "email" -> {
+                    logins++
+                    loginAt = System.currentTimeMillis()
+                    say(if (r.s == "login") "Logging in as ${creds?.email}" else "Entering email ${creds?.email}")
+                    if (logins > 4) return Outcome.Failed("Logged in several times but Razorpay kept showing the login page")
+                    delay(3000)
+                }
+                "no_creds" -> return Outcome.Failed(
+                    if (!Web.onRazorpay(web.url)) "The login page is on ${Uri.parse(web.url ?: "").host}, not razorpay.com, so your password was not typed there"
+                    else "Razorpay wants a login and there is no email and password saved in the app",
+                )
+                "bad_login" -> return Outcome.Failed("Razorpay says the email or password is wrong")
+                "bad_otp" -> return Outcome.Failed("Razorpay rejected the OTP")
+                "otp" -> {
+                    if (otps >= 2) return Outcome.Failed("Razorpay asked for the OTP again after it was entered")
+                    say("Razorpay wants the OTP. Waiting for the email notification…")
+                    val since = if (loginAt > 0) loginAt - 15_000 else started - 120_000
+                    val code = OtpBox.await(since, 120_000)
+                        ?: return Outcome.Failed("Razorpay asked for the OTP, but no OTP email notification arrived within 2 minutes")
+                    otps++
+                    say("Got the OTP, entering it")
+                    step(otp = code, clicked = false, nav = false, tries = logins)
+                    until = maxOf(until, System.currentTimeMillis() + 60_000)
+                    delay(3000)
+                }
+                "otp_sent" -> delay(2000)
+                "nav" -> { navTried = true; idle = 0; say("Opening \"${r.d}\"") }
+                "wait" -> {
+                    idle++
+                    lastButtons = r.b
+                    if (clicks > 0 && ++goneAfterClick >= 3) return Outcome.CheckedIn(false, "Tapped Check in and the button went away")
+                }
+                "error" -> say("Page script error: ${r.d}")
+            }
+        }
+        return Outcome.Failed(
+            when {
+                clicks > 0 -> "Tapped Check in but couldn't confirm it worked. Please check Razorpay."
+                lastButtons.isNotBlank() -> "Couldn't find a check-in button. Buttons on the page: $lastButtons"
+                else -> "Couldn't find a check-in button (the page didn't load?)"
+            },
+        )
+    }
+
+    private suspend fun step(otp: String?, clicked: Boolean, nav: Boolean, tries: Int): Step {
+        // never type the password anywhere but Razorpay's own site
+        val safe = Web.onRazorpay(web.url)
+        val c: JsonObject = buildJsonObject {
+            put("email", if (safe) creds?.email.orEmpty() else "")
+            put("password", if (safe) creds?.password.orEmpty() else "")
+            put("otp", if (safe) otp.orEmpty() else "")
+            putJsonArray("buttons") { cfg.buttons.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { add(it) } }
+            put("dryRun", dryRun)
+            put("clicked", clicked)
+            put("nav", nav)
+            put("tries", tries)
+        }
+        val raw = suspendCancellableCoroutine<String?> { cont ->
+            web.evaluateJavascript(Script.STEP.replace("__CFG__", c.toString())) { if (cont.isActive) cont.resume(it) }
+        }
+        return runCatching {
+            val o = Json.parseToJsonElement(raw ?: "null").jsonObject
+            fun f(k: String) = o[k]?.jsonPrimitive?.contentOrNull.orEmpty()
+            Step(f("s"), f("d"), f("b"))
+        }.getOrElse { Step("wait", "", "") }
+    }
+
+    private fun short(url: String) = url.removePrefix("https://").removePrefix("http://").take(60)
+}
