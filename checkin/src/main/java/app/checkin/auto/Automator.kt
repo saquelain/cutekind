@@ -10,6 +10,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import app.checkin.BuildConfig
 import app.checkin.data.Config
 import app.checkin.data.Creds
 import kotlinx.coroutines.Dispatchers
@@ -167,10 +168,21 @@ class Automator(
                 "bad_otp" -> return Outcome.Failed("Razorpay rejected the OTP")
                 "otp" -> {
                     if (otps >= 2) return Outcome.Failed("Razorpay asked for the OTP again after it was entered")
-                    say("Razorpay wants the OTP. Waiting for the email notification…")
                     val since = if (loginAt > 0) loginAt - 15_000 else started - 120_000
-                    val code = OtpBox.await(since, 120_000)
-                        ?: return Outcome.Failed("Razorpay asked for the OTP, but no OTP email notification arrived within 2 minutes")
+                    val reader = BuildConfig.OTP_READER && OtpListener.enabled(web.context)
+                    var code: String? = null
+                    if (reader) {
+                        say("Razorpay wants the OTP. Waiting for the email notification…")
+                        code = OtpBox.await(since, 20_000)
+                    }
+                    if (code == null) {
+                        // no automatic reader (or it saw nothing): ask in a notification you can type into
+                        say("Razorpay wants the OTP. Type it into the notification.")
+                        Notifier.askOtp(web.context)
+                        code = OtpBox.await(since, 240_000)
+                    }
+                    Notifier.cancelOtp(web.context)
+                    if (code == null) return Outcome.Failed("Razorpay asked for the OTP and none came in within 4 minutes")
                     otps++
                     say("Got the OTP, entering it")
                     step(otp = code, clicked = false, nav = false, tries = logins)

@@ -95,6 +95,8 @@ data class HomeUi(
     val perms: Perms,
     val running: Boolean = false,
     val locating: Boolean = false,
+    /** Full build: the OTP is read from Gmail's notification. Lite: you type it into a notification. */
+    val autoOtp: Boolean = true,
 )
 
 class HomeActions(
@@ -287,7 +289,9 @@ private fun AccountCard(ui: HomeUi, act: HomeActions) {
             }
         }
         Text(
-            "The OTP is read from Razorpay's email notification. A test run logs in and finds the check-in button without tapping it.",
+            (if (ui.autoOtp) "The OTP is read from Razorpay's email notification. "
+            else "If Razorpay asks for an OTP, a notification pops up: type the code from the email into it. ") +
+                "A test run logs in and finds the check-in button without tapping it.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

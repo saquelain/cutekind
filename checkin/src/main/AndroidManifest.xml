@@ -40,16 +40,8 @@
             android:exported="false"
             android:foregroundServiceType="dataSync|location" />
 
-        <!-- reads the Razorpay OTP out of the Gmail (or SMS) notification -->
-        <service
-            android:name=".auto.OtpListener"
-            android:exported="true"
-            android:label="@string/otp_reader"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
+        <!-- the "Enter OTP" box in the notification -->
+        <receiver android:name=".auto.OtpReplyReceiver" android:exported="false" />
 
         <receiver android:name=".auto.AlarmReceiver" android:exported="false" />
 

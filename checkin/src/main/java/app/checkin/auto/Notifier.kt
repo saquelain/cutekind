@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import app.checkin.MainActivity
 import app.checkin.R
@@ -21,6 +22,8 @@ object Notifier {
     private const val ID_DONE = 1
     private const val ID_PROBLEM = 2
     const val ID_WORKING = 3
+    private const val ID_OTP = 4
+    const val OTP_KEY = "otp"
 
     private fun channels(context: Context): NotificationManager {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -73,6 +76,30 @@ object Notifier {
             .setContentIntent(open(context, false)).setAutoCancel(true)
             .build())
     }
+
+    /** "Razorpay wants the OTP": a notification with a reply box, so the code can be typed without opening anything. */
+    fun askOtp(context: Context) {
+        if (!allowed(context)) return
+        val reply = PendingIntent.getBroadcast(
+            context, 3, Intent(context, OtpReplyReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        val action = NotificationCompat.Action.Builder(0, "Enter OTP", reply)
+            .addRemoteInput(RemoteInput.Builder(OTP_KEY).setLabel("6-digit OTP from Razorpay's email").build())
+            .setAllowGeneratedReplies(false)
+            .build()
+        channels(context).notify(ID_OTP, NotificationCompat.Builder(context, PROBLEM)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Razorpay wants the OTP")
+            .setContentText("Check your email and type the code here")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setTimeoutAfter(240_000)
+            .addAction(action)
+            .build())
+    }
+
+    fun cancelOtp(context: Context) = channels(context).cancel(ID_OTP)
 
     fun problem(context: Context, title: String, text: String) {
         if (!allowed(context)) return

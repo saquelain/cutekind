@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(Unit) { while (true) { delay(20_000); now = LocalDateTime.now() } }
                     when (val s = screen) {
                         Screen.Home -> HomeScreen(
-                            HomeUi(state, store.today(), now, perms, running, locating),
+                            HomeUi(state, store.today(), now, perms, running, locating, autoOtp = BuildConfig.OTP_READER),
                             actions(),
                         )
                         is Screen.Browser -> BrowserScreen(
@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
                 ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
             location = Locator.allowed(this),
             backgroundLocation = Locator.allowedInBackground(this),
-            otpReader = OtpListener.enabled(this),
+            otpReader = !BuildConfig.OTP_READER || OtpListener.enabled(this),
             battery = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
         )
     }

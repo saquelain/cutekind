@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Full build only: read the Razorpay OTP out of the Gmail (or SMS) notification. Google Play Protect
+     refuses to install sideloaded apps that declare this, so the lite build doesn't. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <service
+            android:name=".auto.OtpListener"
+            android:exported="true"
+            android:label="@string/otp_reader"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

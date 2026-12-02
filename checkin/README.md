@@ -26,25 +26,36 @@ There is no public Razorpay API for employee attendance, so the app does what yo
 
 - **Logs in** with the email and password you saved. The password is encrypted with a key held in
   the phone's Android keystore and is only ever typed into pages on `razorpay.com`.
-- **Types the OTP**. Razorpay emails a 6-digit code. The app reads it from the Gmail notification
-  (notification access), so it needs no Google sign-in. An SMS OTP would work the same way.
+- **Types the OTP**. Razorpay emails a 6-digit code. You type it into a notification (lite build),
+  or the app reads it from the Gmail notification (full build). See *Two builds* below.
 - **Taps "Check in"**, found by its label rather than Razorpay's internal markup, then confirms any
   dialog and waits until the page shows you as checked in.
 
 The login cookies are kept, so most mornings it skips the login and OTP completely.
 
+## Two builds
+
+| | **Lite** (`checkin-lite-apk`) | **Full** (`checkin-full-apk`) |
+|---|---|---|
+| OTP | A notification pops up and you type the code from the email into it | Read from Gmail's notification by itself |
+| Install | Open the APK on the phone | Google Play Protect blocks it ("App blocked to protect your device"), because it asks for notification access. Install it from a computer with `adb install checkin-full-debug.apk` |
+
+Both keep you logged in, so the OTP is only needed when Razorpay's session runs out. Lite is the
+easy choice. Full is for skipping even that. The full build also falls back to the reply box if no
+email notification shows up within 20 seconds.
+
 ## Setup (one time)
 
-1. Install the APK (from the GitHub Actions run, artifact `checkin-debug-apk`).
+1. Install the APK from the GitHub Actions run. It's a zip with the APK inside.
 2. Open it and work through **Finish setting up**:
    - Razorpay email and password.
    - **I'm at the office**: tap it once while you're at your desk.
    - Notifications, Location → **Allow all the time**, battery → **Don't restrict**.
-   - **Notification access** for reading the OTP. Android 13+ blocks this for apps not installed from
-     the Play Store: if it's greyed out, open *App info → ⋮ → Allow restricted settings*, then try again.
-3. Make sure Gmail notifies you for Razorpay's OTP email. Gmail sometimes files it under *Updates*,
-   which doesn't notify by default. Add a Gmail filter: from `noreply@razorpay.com`, subject
-   `One Time Password`, *Categorise as: Primary*.
+   - Full build only: **Notification access** for reading the OTP. If Android greys it out, open
+     *App info → ⋮ → Allow restricted settings*, then try again.
+3. Full build only: make sure Gmail notifies you for Razorpay's OTP email. Gmail sometimes files it
+   under *Updates*, which doesn't notify by default. Add a Gmail filter: from `noreply@razorpay.com`,
+   subject `One Time Password`, *Categorise as: Primary*.
 4. Tap **Test run**. It logs in, finds the check-in button and outlines it in red **without tapping
    it**, and shows each step. If it can't find the button, the log lists the buttons it saw. Put the
    right label in *Schedule → Advanced → Check-in button says*, or try *Use the desktop site*.
@@ -58,6 +69,6 @@ The login cookies are kept, so most mornings it skips the login and OTP complete
 - `auto/Scheduler.kt` keeps one exact alarm set. The deadline uses an alarm-clock alarm so Doze can't delay it.
 
 ```
-./gradlew :checkin:assembleDebug          # APK in checkin/build/outputs/apk/debug
-./gradlew :checkin:recordRoborazziDebug   # tests + screenshots in checkin/screenshots
+./gradlew :checkin:assembleDebug              # both APKs in checkin/build/outputs/apk/{lite,full}/debug
+./gradlew :checkin:recordRoborazziFullDebug   # tests + screenshots in checkin/screenshots
 ```

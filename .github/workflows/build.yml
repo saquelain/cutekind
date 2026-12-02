@@ -25,7 +25,7 @@ jobs:
 
       # Runs the unit tests and re-renders every screenshot in app/screenshots
       - name: Test and render screenshots
-        run: ./gradlew recordRoborazziDebug
+        run: ./gradlew recordRoborazziDebug :checkin:recordRoborazziFullDebug
 
       - name: Build debug APK
         run: ./gradlew assembleDebug
@@ -37,11 +37,18 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Upload Check-in APK
+      - name: Upload Check-in APK (lite, installs anywhere)
         uses: actions/upload-artifact@v4
         with:
-          name: checkin-debug-apk
-          path: checkin/build/outputs/apk/debug/checkin-debug.apk
+          name: checkin-lite-apk
+          path: checkin/build/outputs/apk/lite/debug/checkin-lite-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Check-in APK (full, reads the OTP from Gmail; install with adb)
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkin-full-apk
+          path: checkin/build/outputs/apk/full/debug/checkin-full-debug.apk
           if-no-files-found: error
 
       - name: Upload screenshots

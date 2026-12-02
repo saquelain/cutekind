@@ -26,6 +26,14 @@ android {
             keyPassword = "android"
         }
     }
+    // lite: you type the OTP into a notification. Installs anywhere.
+    // full: also reads the OTP from Gmail's notification by itself, but Google Play Protect blocks
+    //       installing it from a browser or file manager (it asks for notification access).
+    flavorDimensions += "otp"
+    productFlavors {
+        create("lite") { dimension = "otp"; buildConfigField("boolean", "OTP_READER", "false") }
+        create("full") { dimension = "otp"; buildConfigField("boolean", "OTP_READER", "true") }
+    }
     buildTypes {
         release { isMinifyEnabled = false }
     }
@@ -34,7 +42,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
