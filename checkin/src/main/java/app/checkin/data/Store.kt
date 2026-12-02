@@ -23,7 +23,7 @@ class Store private constructor(context: Context) {
     val state: StateFlow<State> = _state.asStateFlow()
 
     private fun load(): State =
-        prefs.getString(KEY, null)?.let { runCatching { json.decodeFromString<State>(it) }.getOrNull() } ?: State()
+        prefs.getString(KEY, null)?.let { runCatching { json.decodeFromString(State.serializer(), it) }.getOrNull() } ?: State()
 
     @Synchronized
     fun update(change: (State) -> State) {

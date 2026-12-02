@@ -40,7 +40,16 @@ object Scheduler {
 }
 
 class AlarmReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = CheckInService.start(context, manual = false)
+    override fun onReceive(context: Context, intent: Intent) {
+        try {
+            CheckInService.start(context, manual = false)
+        } catch (e: Exception) {
+            // Android refused to start the background run: don't fail silently
+            Store.get(context).log("Android blocked the background run: ${e.javaClass.simpleName}")
+            Notifier.problem(context, "Check-in couldn't run", "Android blocked the app in the background. Tap to check in yourself.")
+            Scheduler.scheduleNext(context)
+        }
+    }
 }
 
 class BootReceiver : BroadcastReceiver() {
