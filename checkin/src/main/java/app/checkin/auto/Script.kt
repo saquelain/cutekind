@@ -89,9 +89,13 @@ internal object Script {
     var inBtn = find(IN) || leaf(IN), inAny = find(IN, true), outBtn = find(OUT, true) || leaf(OUT);
 
     // 1. already checked in?
-    var doneText = /checked[ -]?in (at|successfully|since)|you('ve| have) (already )?checked[ -]?in|check[ -]?in (was )?successful|clocked in at|punched in at/.test(text);
-    if (!inAny && (outBtn || doneText)) {
-      return { s: 'done', d: outBtn ? 'Razorpay now shows "' + raw(outBtn) + '"' : 'Razorpay says you are checked in' };
+    var doneMatch = /checked[ -]?in (at|successfully|since)|you('ve| have) (already )?checked[ -]?in|check[ -]?in (was )?successful|clocked in at|punched in at/.exec(text);
+    if (!inAny && (outBtn || doneMatch)) {
+      if (outBtn) return { s: 'done', d: 'Razorpay now shows "' + raw(outBtn) + '"', how: 'button' };
+      // quote the words around the match, so a wrong reading (e.g. an older day) is easy to spot
+      var flat = text.replace(/\s+/g, ' ');
+      var at = flat.indexOf(doneMatch[0]);
+      return { s: 'done', d: 'Razorpay says: "…' + flat.slice(Math.max(0, at - 40), at + 60).trim() + '…"', how: 'text' };
     }
 
     // 2. a confirm dialog after we tapped check-in
