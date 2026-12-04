@@ -97,6 +97,7 @@ data class HomeUi(
     val locating: Boolean = false,
     /** Full build: the OTP is read from Gmail's notification. Lite: you type it into a notification. */
     val autoOtp: Boolean = true,
+    val testingGmail: Boolean = false,
 )
 
 class HomeActions(
@@ -106,6 +107,8 @@ class HomeActions(
     val openRazorpay: () -> Unit = {},
     val setConfig: ((Config) -> Config) -> Unit = {},
     val savePassword: (String) -> Unit = {},
+    val saveGmailPassword: (String) -> Unit = {},
+    val testGmail: () -> Unit = {},
     val setOfficeHere: () -> Unit = {},
     val askNotifications: () -> Unit = {},
     val askLocation: () -> Unit = {},
@@ -288,16 +291,46 @@ private fun AccountCard(ui: HomeUi, act: HomeActions) {
                 if (saved) TextButton(onClick = { password = ""; editing = false }) { Text("Cancel") }
             }
         }
+        GmailOtpRows(ui, act)
         Text(
-            (if (ui.autoOtp) "The OTP is read from Razorpay's email notification. "
-            else "If Razorpay asks for an OTP, a notification pops up: type the code from the email into it. ") +
-                "A test run logs in and finds the check-in button without tapping it.",
+            when {
+                ui.state.gmailPassEnc != null -> "When Razorpay asks for an OTP, it's read from your Gmail inbox. "
+                ui.autoOtp -> "The OTP is read from Razorpay's email notification. "
+                else -> "If Razorpay asks for an OTP, a notification pops up: type the code from the email into it. "
+            } + "A test run logs in and finds the check-in button without tapping it.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(onClick = act.testRun) { Text("Test run") }
             OutlinedButton(onClick = act.openRazorpay) { Text("Open Razorpay") }
         }
+    }
+}
+
+@Composable
+private fun GmailOtpRows(ui: HomeUi, act: HomeActions) {
+    var gmail by remember { mutableStateOf("") }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Text("Read the OTP from Gmail", style = MaterialTheme.typography.titleSmall)
+    if (ui.state.gmailPassEnc != null) {
+        Text("Gmail app password saved, encrypted on this phone", style = MaterialTheme.typography.bodyMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(onClick = act.testGmail, enabled = !ui.testingGmail) { Text(if (ui.testingGmail) "Checking…" else "Check Gmail") }
+            TextButton(onClick = { act.saveGmailPassword("") }) { Text("Remove") }
+        }
+    } else {
+        Text(
+            "Optional. Turn on 2-Step Verification, create an app password at myaccount.google.com/apppasswords " +
+                "and paste it here. The email above must be that Gmail address.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            value = gmail, onValueChange = { gmail = it },
+            label = { Text("Gmail app password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        )
+        Button(onClick = { act.saveGmailPassword(gmail); gmail = "" }, enabled = gmail.isNotBlank()) { Text("Save app password") }
     }
 }
 

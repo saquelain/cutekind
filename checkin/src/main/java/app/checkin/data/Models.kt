@@ -50,10 +50,12 @@ data class State(
     val log: List<LogLine> = emptyList(),
     /** The Razorpay password, encrypted with a key that never leaves the phone's keystore. */
     val passwordEnc: String? = null,
+    /** Optional Gmail app password, encrypted the same way, for reading the OTP email over IMAP. */
+    val gmailPassEnc: String? = null,
     /** When the next alarm is set for, epoch millis. Only for showing on screen. */
     val nextAlarmAt: Long? = null,
     /** The last time an OTP was read from a notification, to show that OTP reading works. */
     val lastOtpAt: Long? = null,
 )
 
-data class Creds(val email: String, val password: String)
+data class Creds(val email: String, val password: String, val gmailAppPassword: String? = null)

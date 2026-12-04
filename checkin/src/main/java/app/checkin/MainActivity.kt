@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import app.checkin.auto.CheckInService
+import app.checkin.auto.GmailOtp
 import app.checkin.auto.Locator
 import app.checkin.auto.OtpListener
 import app.checkin.auto.Scheduler
@@ -52,6 +53,7 @@ class MainActivity : ComponentActivity() {
     private var screen by mutableStateOf<Screen>(Screen.Home)
     private var perms by mutableStateOf(Perms())
     private var locating by mutableStateOf(false)
+    private var testingGmail by mutableStateOf(false)
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
     private val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
@@ -74,7 +76,7 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(Unit) { while (true) { delay(20_000); now = LocalDateTime.now() } }
                     when (val s = screen) {
                         Screen.Home -> HomeScreen(
-                            HomeUi(state, store.today(), now, perms, running, locating, autoOtp = BuildConfig.OTP_READER),
+                            HomeUi(state, store.today(), now, perms, running, locating, autoOtp = BuildConfig.OTP_READER, testingGmail = testingGmail),
                             actions(),
                         )
                         is Screen.Browser -> BrowserScreen(
@@ -134,6 +136,12 @@ class MainActivity : ComponentActivity() {
         openRazorpay = { screen = Screen.Browser(test = false) },
         setConfig = ::setConfig,
         savePassword = { store.savePassword(it); store.log("Razorpay password saved") },
+        saveGmailPassword = {
+            store.saveGmailPassword(it)
+            store.log(if (it.isBlank()) "Gmail app password removed" else "Gmail app password saved")
+            if (it.isNotBlank()) testGmail()
+        },
+        testGmail = ::testGmail,
         setOfficeHere = ::setOfficeHere,
         askNotifications = { if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) },
         askLocation = {
@@ -171,6 +179,26 @@ class MainActivity : ComponentActivity() {
             }
             setConfig { it.copy(officeLat = here.latitude, officeLng = here.longitude) }
             store.log("Office location set (accurate to about ${here.accuracy.toInt()} m)")
+        }
+    }
+
+    private fun testGmail() {
+        val email = store.state.value.config.email
+        val pass = store.gmailPassword() ?: return
+        if (testingGmail) return
+        testingGmail = true
+        lifecycleScope.launch {
+            val msg = try {
+                val f = GmailOtp.latest(email, pass)
+                "Gmail works. " + (if (f.code != null) "Found Razorpay's OTP email from the last hour." else "No Razorpay OTP email in the last hour, which is fine.")
+            } catch (e: GmailOtp.Problem) {
+                e.message ?: "Gmail error"
+            } catch (e: Exception) {
+                "Couldn't reach Gmail: ${e.javaClass.simpleName}"
+            }
+            testingGmail = false
+            store.log(msg)
+            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
         }
     }
 

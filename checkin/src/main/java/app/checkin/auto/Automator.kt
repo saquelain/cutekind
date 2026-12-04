@@ -33,7 +33,8 @@ sealed interface Outcome {
     data class CheckedIn(val already: Boolean, override val summary: String) : Outcome
     /** Test run: the button was found and highlighted, not tapped. */
     data class Found(override val summary: String) : Outcome
-    data class Failed(override val summary: String) : Outcome
+    /** [detail]: what the page showed (address, buttons, text), for working out why. */
+    data class Failed(override val summary: String, val detail: String = "") : Outcome
 }
 
 /** A WebView set up like a normal browser, sharing its login cookies with every other one in the app. */
@@ -94,7 +95,7 @@ class Automator(
     private val dryRun: Boolean,
     private val say: (String) -> Unit,
 ) {
-    private data class Step(val s: String, val d: String, val b: String)
+    private data class Step(val s: String, val d: String, val b: String, val t: String)
 
     private var pageLoads = 0
     private var lastUrl = ""
@@ -126,14 +127,16 @@ class Automator(
         var idle = 0
         var greyed = 0
         var goneAfterClick = 0
-        var navTried = false
+        var navTries = 0
         var loginAt = 0L
         var lastButtons = ""
+        var lastText = ""
+        var lastPage = ""
 
         while (System.currentTimeMillis() < until) {
             delay(1500)
             if (pageLoads == 0) continue
-            val r = step(otp = null, clicked = clicks > 0, nav = !navTried && clicks == 0 && idle >= 6, tries = logins)
+            val r = step(otp = null, clicked = clicks > 0, nav = navTries < 3 && clicks == 0 && idle >= 3, tries = logins, navTries = navTries)
             when (r.s) {
                 "done" -> {
                     say(r.d)
@@ -171,7 +174,14 @@ class Automator(
                     val since = if (loginAt > 0) loginAt - 15_000 else started - 120_000
                     val reader = BuildConfig.OTP_READER && OtpListener.enabled(web.context)
                     var code: String? = null
-                    if (reader) {
+                    val login = creds
+                    val gmail = login?.gmailAppPassword
+                    if (login != null && gmail != null) {
+                        say("Razorpay wants the OTP. Reading it from Gmail…")
+                        code = GmailOtp.await(login.email, gmail, since, 90_000, say)
+                        if (code == null) say("No new OTP email found in Gmail")
+                    }
+                    if (code == null && reader) {
                         say("Razorpay wants the OTP. Waiting for the email notification…")
                         code = OtpBox.await(since, 20_000)
                     }
@@ -185,30 +195,40 @@ class Automator(
                     if (code == null) return Outcome.Failed("Razorpay asked for the OTP and none came in within 4 minutes")
                     otps++
                     say("Got the OTP, entering it")
-                    step(otp = code, clicked = false, nav = false, tries = logins)
-                    until = maxOf(until, System.currentTimeMillis() + 60_000)
+                    step(otp = code, clicked = false, nav = false, tries = logins, navTries = navTries)
+                    until = maxOf(until, System.currentTimeMillis() + 90_000)
                     delay(3000)
                 }
                 "otp_sent" -> delay(2000)
-                "nav" -> { navTried = true; idle = 0; say("Opening \"${r.d}\"") }
+                "nav" -> {
+                    navTries++
+                    idle = 0
+                    say("Going to the Attendance page (${r.d})")
+                    until = maxOf(until, System.currentTimeMillis() + 30_000)
+                    delay(2000)
+                }
                 "wait" -> {
                     idle++
                     lastButtons = r.b
+                    lastText = r.t
+                    lastPage = r.d
                     if (clicks > 0 && ++goneAfterClick >= 3) return Outcome.CheckedIn(false, "Tapped Check in and the button went away")
                 }
                 "error" -> say("Page script error: ${r.d}")
             }
         }
+        val detail = "Page: ${short(lastPage)}. Buttons: ${lastButtons.ifBlank { "none" }}. Text: ${lastText.ifBlank { "none" }}"
         return Outcome.Failed(
             when {
                 clicks > 0 -> "Tapped Check in but couldn't confirm it worked. Please check Razorpay."
-                lastButtons.isNotBlank() -> "Couldn't find a check-in button. Buttons on the page: $lastButtons"
-                else -> "Couldn't find a check-in button (the page didn't load?)"
+                navTries > 0 -> "Opened the Attendance page but couldn't find a check-in button on it"
+                else -> "Couldn't find a check-in button or the Attendance page"
             },
-        )
+            detail,
+        ).also { say("What the page showed: $detail") }
     }
 
-    private suspend fun step(otp: String?, clicked: Boolean, nav: Boolean, tries: Int): Step {
+    private suspend fun step(otp: String?, clicked: Boolean, nav: Boolean, tries: Int, navTries: Int = 0): Step {
         // never type the password anywhere but Razorpay's own site
         val safe = Web.onRazorpay(web.url)
         val c: JsonObject = buildJsonObject {
@@ -220,6 +240,7 @@ class Automator(
             put("clicked", clicked)
             put("nav", nav)
             put("tries", tries)
+            put("navTries", navTries)
         }
         val raw = suspendCancellableCoroutine<String?> { cont ->
             web.evaluateJavascript(Script.STEP.replace("__CFG__", c.toString())) { if (cont.isActive) cont.resume(it) }
@@ -227,8 +248,8 @@ class Automator(
         return runCatching {
             val o = Json.parseToJsonElement(raw ?: "null").jsonObject
             fun f(k: String) = o[k]?.jsonPrimitive?.contentOrNull.orEmpty()
-            Step(f("s"), f("d"), f("b"))
-        }.getOrElse { Step("wait", "", "") }
+            Step(f("s"), f("d"), f("b"), f("t"))
+        }.getOrElse { Step("wait", "", "", "") }
     }
 
     private fun short(url: String) = url.removePrefix("https://").removePrefix("http://").take(60)

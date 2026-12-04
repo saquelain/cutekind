@@ -7,7 +7,7 @@ package app.checkin.auto
  * working when their markup changes. It does at most one thing per call and reports what it did.
  *
  * `__CFG__` is replaced with a JSON object: email, password, otp, buttons[], dryRun, clicked, nav,
- * tries (how many times a login was already submitted).
+ * tries (how many times a login was already submitted), navTries (attempts to reach the Attendance page).
  */
 internal object Script {
     val STEP = """
@@ -64,11 +64,29 @@ internal object Script {
       }
       return null;
     };
+    // Check-in "buttons" that are styled boxes rather than real buttons: a short element whose own
+    // text is the label and that shows a pointer cursor. Table cells are skipped, so the
+    // "Check In" column of the attendance history never counts.
+    var leaf = function (words) {
+      var all = document.querySelectorAll('body *');
+      for (var k = 0; k < words.length; k++) {
+        for (var j = 0; j < all.length; j++) {
+          var el = all[j];
+          if (el.children.length > 3 || norm(el.textContent) !== words[k]) continue;
+          if (/^(TH|TD|TR|TABLE|THEAD|TBODY|LABEL|H1|H2|H3|H4|H5|H6|OPTION|SCRIPT|STYLE|TITLE)$/.test(el.tagName)) continue;
+          if (el.closest('table, thead, [role="columnheader"], [role="cell"], [role="gridcell"]')) continue;
+          if (!shown(el)) continue;
+          var target = el.closest('button, a, [role="button"], [onclick], [tabindex]') || el;
+          if (getComputedStyle(target).cursor === 'pointer' && enabled(target)) return target;
+        }
+      }
+      return null;
+    };
     var text = ((document.body && document.body.innerText) || '').toLowerCase();
 
     var IN = cfg.buttons.map(norm).filter(Boolean);
     var OUT = IN.map(function (w) { return w.replace(/in$/, 'out'); });
-    var inBtn = find(IN), inAny = find(IN, true), outBtn = find(OUT, true);
+    var inBtn = find(IN) || leaf(IN), inAny = find(IN, true), outBtn = find(OUT, true) || leaf(OUT);
 
     // 1. already checked in?
     var doneText = /checked[ -]?in (at|successfully|since)|you('ve| have) (already )?checked[ -]?in|check[ -]?in (was )?successful|clocked in at|punched in at/.test(text);
@@ -146,14 +164,25 @@ internal object Script {
     }
 
     // 5. maybe the button lives on the attendance page
+    // Razorpay keeps CHECK IN on the Attendance page (left menu), not on the home dashboard. On a
+    // phone that menu is folded away, so fall back to the menu link's address even when hidden.
     if (cfg.nav) {
-      var nav = find(['attendance', 'myattendance', 'attendanceandleave', 'attendanceleave']);
+      var NAV = ['attendance', 'myattendance', 'leaveattendance', 'leaveandattendance', 'attendanceleave',
+        'attendanceandleave', 'attendanceandleaves', 'leavesattendance', 'leavesandattendance'];
+      var nav = find(NAV) || leaf(NAV);
+      if (nav && cfg.navTries === 0) { nav.click(); return { s: 'nav', d: raw(nav) }; }
+      var links = arr(document.querySelectorAll('a[href]')).filter(function (a) {
+        var h = a.getAttribute('href') || '';
+        return /attendance/i.test(h) && !/regulari|request|report|setting|admin|approv/i.test(h) && a.href !== location.href;
+      });
+      if (links[0]) { location.href = links[0].href; return { s: 'nav', d: links[0].getAttribute('href') }; }
       if (nav) { nav.click(); return { s: 'nav', d: raw(nav) }; }
     }
     return {
       s: 'wait',
-      d: (document.title || '') + ' ' + location.pathname,
-      b: clickables.map(raw).filter(Boolean).slice(0, 30).join(' | ')
+      d: location.href,
+      b: clickables.map(raw).filter(Boolean).slice(0, 30).join(' | '),
+      t: ((document.body && document.body.innerText) || '').replace(/\s+/g, ' ').trim().slice(0, 300)
     };
   } catch (e) {
     return { s: 'error', d: String(e) };

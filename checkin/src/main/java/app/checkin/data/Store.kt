@@ -45,8 +45,15 @@ class Store private constructor(context: Context) {
     fun creds(): Creds? {
         val s = state.value
         val password = s.passwordEnc?.let(Secrets::decrypt) ?: return null
-        return if (s.config.email.isBlank()) null else Creds(s.config.email.trim(), password)
+        return if (s.config.email.isBlank()) null
+        else Creds(s.config.email.trim(), password, s.gmailPassEnc?.let(Secrets::decrypt))
     }
+
+    fun saveGmailPassword(password: String) = update {
+        it.copy(gmailPassEnc = password.filterNot(Char::isWhitespace).ifEmpty { null }?.let(Secrets::encrypt))
+    }
+
+    fun gmailPassword(): String? = state.value.gmailPassEnc?.let(Secrets::decrypt)
 
     companion object {
         private const val KEY = "state"

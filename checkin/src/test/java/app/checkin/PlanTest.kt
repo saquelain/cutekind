@@ -1,5 +1,6 @@
 package app.checkin
 
+import app.checkin.auto.GmailOtp
 import app.checkin.data.Act
 import app.checkin.data.Config
 import app.checkin.data.Day
@@ -106,6 +107,17 @@ class OtpTest {
     @Test fun otherSendersAreIgnored() {
         assertNull(Otp.extract("Bank\nYour OTP is 112233"))
         assertNull(Otp.extract("RazorpayX Payroll\nYour leave request was approved on 261126"))
+    }
+
+    @Test fun readsTheCodeFromTheRawEmailBody() {
+        val html = "Content-Type: text/html; charset=3DUTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n" +
+            "<html><head><style>.x{color:#333333;width:600px}</style></head><body><table><tr><td style=3D\"font-size:24px\">" +
+            "Hey Alex,</td></tr><tr><td>Please find your one time password below</td></tr><tr><td style=3D\"col=\r\nor:#111111\">" +
+            "<b>363700</b></td></tr></table></body></html>"
+        assertEquals("363700", Otp.extract("RazorpayX Payroll one time password\n" + GmailOtp.readable(html)))
+        val b64 = java.util.Base64.getMimeEncoder().encodeToString("Mail from RazorpayX Payroll. Please find your one time password below 482913 Regards".toByteArray())
+        val mime = "--b1\nContent-Type: text/plain\nContent-Transfer-Encoding: base64\n\n$b64\n--b1--"
+        assertEquals("482913", Otp.extract(GmailOtp.readable(mime)))
     }
 
     @Test fun smsStyleWorksToo() {
