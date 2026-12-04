@@ -136,7 +136,7 @@ class Automator(
         while (System.currentTimeMillis() < until) {
             delay(1500)
             if (pageLoads == 0) continue
-            val r = step(otp = null, clicked = clicks > 0, nav = navTries < 3 && clicks == 0 && idle >= 3, tries = logins, navTries = navTries)
+            val r = step(otp = null, clicked = clicks > 0, nav = navTries < 4 && clicks == 0 && idle >= 3, tries = logins, navTries = navTries)
             when (r.s) {
                 "done" -> {
                     say(r.d)
@@ -203,7 +203,7 @@ class Automator(
                 "nav" -> {
                     navTries++
                     idle = 0
-                    say("Going to the Attendance page (${r.d})")
+                    say("Looking for the Attendance page: opening ${r.d}")
                     until = maxOf(until, System.currentTimeMillis() + 30_000)
                     delay(2000)
                 }

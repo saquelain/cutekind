@@ -167,16 +167,37 @@ internal object Script {
     // Razorpay keeps CHECK IN on the Attendance page (left menu), not on the home dashboard. On a
     // phone that menu is folded away, so fall back to the menu link's address even when hidden.
     if (cfg.nav) {
-      var NAV = ['attendance', 'myattendance', 'leaveattendance', 'leaveandattendance', 'attendanceleave',
-        'attendanceandleave', 'attendanceandleaves', 'leavesattendance', 'leavesandattendance'];
+      // most specific first, so a menu group called "Attendance" isn't toggled shut again
+      var NAV = ['myattendance', 'leaveandattendance', 'leaveattendance', 'attendanceandleave', 'attendanceandleaves',
+        'attendanceleave', 'leavesandattendance', 'leavesattendance', 'attendance'];
       var nav = find(NAV) || leaf(NAV);
-      if (nav && cfg.navTries === 0) { nav.click(); return { s: 'nav', d: raw(nav) }; }
+      if (nav) { nav.click(); return { s: 'nav', d: raw(nav) }; }
       var links = arr(document.querySelectorAll('a[href]')).filter(function (a) {
         var h = a.getAttribute('href') || '';
         return /attendance/i.test(h) && !/regulari|request|report|setting|admin|approv/i.test(h) && a.href !== location.href;
       });
       if (links[0]) { location.href = links[0].href; return { s: 'nav', d: links[0].getAttribute('href') }; }
-      if (nav) { nav.click(); return { s: 'nav', d: raw(nav) }; }
+      // On a phone the side menu is only built once the menu button (top right) is tapped
+      if (cfg.navTries === 0) {
+        var menu = clickables.filter(function (b) {
+          var a = [b.getAttribute('aria-label'), b.getAttribute('title'), b.getAttribute('class'), b.id].join(' ').toLowerCase();
+          return /menu|hamburger|sidebar|side-bar|drawer|navigation|nav-toggle/.test(a) && !/user|profile|account|notif/.test(a);
+        })[0];
+        if (!menu) {
+          // else the last icon-only button in the top bar (Razorpay: bell, initials, then the menu)
+          var icons = clickables.filter(function (b) {
+            var r = b.getBoundingClientRect();
+            return r.top < 140 && r.width > 0 && !label(b) && enabled(b) && b.querySelector('svg, i, img, span');
+          });
+          menu = icons[icons.length - 1];
+        }
+        if (menu) { menu.click(); return { s: 'nav', d: 'the menu button' }; }
+      }
+      // last resort: the Attendance page's address
+      if (!/attendance/i.test(location.pathname)) {
+        location.href = location.origin + '/attendance';
+        return { s: 'nav', d: '/attendance' };
+      }
     }
     return {
       s: 'wait',
