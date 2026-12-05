@@ -99,6 +99,8 @@ object Notifier {
             .build())
     }
 
+    fun clearProblem(context: Context) = channels(context).cancel(ID_PROBLEM)
+
     fun cancelOtp(context: Context) = channels(context).cancel(ID_OTP)
 
     fun problem(context: Context, title: String, text: String) {
@@ -109,7 +111,7 @@ object Notifier {
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(open(context, true)).setAutoCancel(true)
-            .addAction(0, "Check in myself", open(context, true))
+            .addAction(0, "Check in now", open(context, true))
             .setOnlyAlertOnce(true)
             .build())
     }

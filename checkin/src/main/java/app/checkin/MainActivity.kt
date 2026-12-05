@@ -27,11 +27,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import app.checkin.auto.CheckInService
 import app.checkin.auto.GmailOtp
+import app.checkin.auto.Notifier
+import app.checkin.auto.Outcome
 import app.checkin.auto.Locator
 import app.checkin.auto.OtpListener
 import app.checkin.auto.Scheduler
 import app.checkin.data.Config
 import app.checkin.data.Store
+import app.checkin.ui.BrowserMode
 import app.checkin.ui.BrowserScreen
 import app.checkin.ui.CheckinTheme
 import app.checkin.ui.HomeActions
@@ -46,7 +49,7 @@ import java.time.LocalTime
 class MainActivity : ComponentActivity() {
     private sealed interface Screen {
         data object Home : Screen
-        data class Browser(val test: Boolean) : Screen
+        data class Browser(val mode: BrowserMode) : Screen
     }
 
     private val store by lazy { Store.get(this) }
@@ -80,7 +83,7 @@ class MainActivity : ComponentActivity() {
                             actions(),
                         )
                         is Screen.Browser -> BrowserScreen(
-                            cfg = state.config, test = s.test, creds = { store.creds() },
+                            cfg = state.config, mode = s.mode, creds = { store.creds() },
                             onBack = { screen = Screen.Home },
                             onCheckedIn = {
                                 store.day { it.copy(checkedInAt = CheckInService.hhmm(LocalTime.now()), how = "by hand on Razorpay") }
@@ -88,6 +91,7 @@ class MainActivity : ComponentActivity() {
                                 Scheduler.scheduleNext(this)
                                 screen = Screen.Home
                             },
+                            onOutcome = ::recordVisibleRun,
                         )
                     }
                 }
@@ -106,7 +110,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_OPEN_RAZORPAY, false) == true) screen = Screen.Browser(test = false)
+        if (intent?.getBooleanExtra(EXTRA_OPEN_RAZORPAY, false) == true) screen = Screen.Browser(BrowserMode.RUN)
     }
 
     private fun refresh() {
@@ -126,14 +130,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun actions() = HomeActions(
-        checkInNow = { CheckInService.start(this, manual = true) },
+        checkInNow = { screen = Screen.Browser(BrowserMode.RUN) },
         toggleSkip = {
             store.day { it.copy(skipped = !it.skipped) }
             store.log(if (store.today().skipped) "Skipping today" else "Not skipping today after all")
             Scheduler.scheduleNext(this)
         },
-        testRun = { screen = Screen.Browser(test = true) },
-        openRazorpay = { screen = Screen.Browser(test = false) },
+        testRun = { screen = Screen.Browser(BrowserMode.TEST) },
+        openRazorpay = { screen = Screen.Browser(BrowserMode.MANUAL) },
         setConfig = ::setConfig,
         savePassword = { store.savePassword(it); store.log("Razorpay password saved") },
         saveGmailPassword = {
@@ -179,6 +183,24 @@ class MainActivity : ComponentActivity() {
             }
             setConfig { it.copy(officeLat = here.latitude, officeLng = here.longitude) }
             store.log("Office location set (accurate to about ${here.accuracy.toInt()} m)")
+        }
+    }
+
+    /** A check-in run on screen ("Check in now", or tapping the "Couldn't check you in" notification). */
+    private fun recordVisibleRun(outcome: Outcome) {
+        val time = CheckInService.hhmm(LocalTime.now())
+        when (outcome) {
+            is Outcome.CheckedIn -> {
+                store.day { it.copy(checkedInAt = time, how = if (outcome.already) "already checked in" else "from the app") }
+                store.log(if (outcome.already) "Razorpay already had you checked in. ${outcome.summary}" else "Checked in at $time from the app. ${outcome.summary}")
+                Notifier.clearProblem(this)
+                Scheduler.scheduleNext(this)
+            }
+            is Outcome.Failed -> {
+                store.log("Check-in on screen failed: ${outcome.summary}")
+                if (outcome.detail.isNotBlank()) store.log("Details: ${outcome.detail}")
+            }
+            is Outcome.Found -> Unit
         }
     }
 

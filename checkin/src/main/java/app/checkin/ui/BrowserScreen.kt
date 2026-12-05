@@ -45,13 +45,24 @@ import app.checkin.auto.Web
 import app.checkin.data.Config
 import app.checkin.data.Creds
 
+enum class BrowserMode { MANUAL, TEST, RUN }
+
 /**
- * Razorpay on screen. Two uses: logging in or checking in by hand (the login stays saved for the
+ * Razorpay on screen. RUN checks in right here, visibly: the one-tap fallback when the background
+ * run fails. The other two uses: logging in or checking in by hand (the login stays saved for the
  * background runs, which share these cookies), and a test run that shows each step and stops
  * before tapping the check-in button.
  */
 @Composable
-fun BrowserScreen(cfg: Config, test: Boolean, creds: () -> Creds?, onBack: () -> Unit, onCheckedIn: () -> Unit) {
+fun BrowserScreen(
+    cfg: Config,
+    mode: BrowserMode,
+    creds: () -> Creds?,
+    onBack: () -> Unit,
+    onCheckedIn: () -> Unit,
+    onOutcome: (Outcome) -> Unit = {},
+) {
+    val test = mode != BrowserMode.MANUAL
     val context = LocalContext.current
     val web = remember { WebView(context).also { Web.configure(it, cfg) } }
     DisposableEffect(Unit) { onDispose { CookieManager.getInstance().flush(); web.destroy() } }
@@ -65,8 +76,10 @@ fun BrowserScreen(cfg: Config, test: Boolean, creds: () -> Creds?, onBack: () ->
         running = true
         result = null
         log.clear()
-        result = Automator(web, cfg, creds(), dryRun = true) { log.add(it) }.run()
+        val out = Automator(web, cfg, creds(), dryRun = mode == BrowserMode.TEST) { log.add(it) }.run()
+        result = out
         running = false
+        if (mode == BrowserMode.RUN) onOutcome(out)
     } else LaunchedEffect(Unit) { web.loadUrl(cfg.url) }
 
     BackHandler { if (!test && web.canGoBack()) web.goBack() else onBack() }
@@ -74,17 +87,20 @@ fun BrowserScreen(cfg: Config, test: Boolean, creds: () -> Creds?, onBack: () ->
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-            Text(if (test) "Test run" else "Razorpay", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            if (test) TextButton(onClick = { run++ }, enabled = !running) { Text("Run again") }
-            else TextButton(onClick = onCheckedIn) { Text("I checked in") }
+            Text(
+                when (mode) { BrowserMode.TEST -> "Test run"; BrowserMode.RUN -> "Checking in"; BrowserMode.MANUAL -> "Razorpay" },
+                Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+            )
+            if (test && !running && result !is Outcome.CheckedIn) TextButton(onClick = { run++ }) { Text(if (mode == BrowserMode.RUN) "Try again" else "Run again") }
+            if (mode != BrowserMode.TEST && result !is Outcome.CheckedIn) TextButton(onClick = onCheckedIn) { Text("I checked in") }
         }
         AndroidView(factory = { web }, modifier = Modifier.weight(1f).fillMaxWidth())
-        if (test) TestPanel(log, result, running)
+        if (test) TestPanel(log, result, running, mode == BrowserMode.RUN)
     }
 }
 
 @Composable
-private fun TestPanel(log: List<String>, result: Outcome?, running: Boolean) {
+private fun TestPanel(log: List<String>, result: Outcome?, running: Boolean, real: Boolean) {
     val list = rememberLazyListState()
     LaunchedEffect(log.size) { if (log.isNotEmpty()) list.animateScrollToItem(log.size - 1) }
     val scheme = MaterialTheme.colorScheme
@@ -93,8 +109,9 @@ private fun TestPanel(log: List<String>, result: Outcome?, running: Boolean) {
             val (title, tone) = when (result) {
                 null -> (if (running) "Running…" else "Stopped") to scheme.onSurface
                 is Outcome.Found -> "It works. ${result.summary}" to scheme.primary
-                is Outcome.CheckedIn -> "You're already checked in today. ${result.summary}" to scheme.primary
-                is Outcome.Failed -> "Didn't work: ${result.summary}" to scheme.error
+                is Outcome.CheckedIn ->
+                    (if (real && !result.already) "Checked in. ${result.summary}" else "You're already checked in today. ${result.summary}") to scheme.primary
+                is Outcome.Failed -> "Didn't work: ${result.summary}${if (real) ". Tap I checked in once you've done it on Razorpay." else ""}" to scheme.error
             }
             Text(title, color = tone, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
             LazyColumn(Modifier.fillMaxWidth().height(130.dp), state = list) {

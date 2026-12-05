@@ -10,6 +10,8 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import app.checkin.BuildConfig
 import app.checkin.data.Config
 import app.checkin.data.Creds
@@ -100,17 +102,28 @@ class Automator(
     private var pageLoads = 0
     private var lastUrl = ""
 
+    private var startScript = false
+
     suspend fun run(timeoutMillis: Long = 150_000): Outcome = withContext(Dispatchers.Main) {
+        val handler = if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching { WebViewCompat.addDocumentStartJavaScript(web, Script.AWAKE, setOf("*")) }.getOrNull()
+        } else null
+        startScript = handler != null
         try {
             loop(timeoutMillis)
         } finally {
+            handler?.remove()
             CookieManager.getInstance().flush()
         }
     }
 
     private suspend fun loop(timeoutMillis: Long): Outcome {
         web.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                if (!startScript) view.evaluateJavascript(Script.AWAKE, null)
+            }
             override fun onPageFinished(view: WebView, url: String) {
+                if (!startScript) view.evaluateJavascript(Script.AWAKE, null)
                 pageLoads++
                 if (url != lastUrl) { lastUrl = url; say("Page: ${short(url)}") }
             }
@@ -136,7 +149,8 @@ class Automator(
         while (System.currentTimeMillis() < until) {
             delay(1500)
             if (pageLoads == 0) continue
-            val r = step(otp = null, clicked = clicks > 0, nav = navTries < 4 && clicks == 0 && idle >= 3, tries = logins, navTries = navTries)
+            val hold = loginAt > 0 && System.currentTimeMillis() - loginAt < 12_000
+            val r = step(otp = null, hold = hold, clicked = clicks > 0, nav = navTries < 4 && clicks == 0 && idle >= 3, tries = logins, navTries = navTries)
             when (r.s) {
                 "done" -> {
                     say(r.d)
@@ -200,6 +214,7 @@ class Automator(
                     delay(3000)
                 }
                 "otp_sent" -> delay(2000)
+                "login_wait" -> Unit
                 "nav" -> {
                     navTries++
                     idle = 0
@@ -228,7 +243,7 @@ class Automator(
         ).also { say("What the page showed: $detail") }
     }
 
-    private suspend fun step(otp: String?, clicked: Boolean, nav: Boolean, tries: Int, navTries: Int = 0): Step {
+    private suspend fun step(otp: String?, clicked: Boolean, nav: Boolean, tries: Int, navTries: Int = 0, hold: Boolean = false): Step {
         // never type the password anywhere but Razorpay's own site
         val safe = Web.onRazorpay(web.url)
         val c: JsonObject = buildJsonObject {
@@ -241,6 +256,7 @@ class Automator(
             put("nav", nav)
             put("tries", tries)
             put("navTries", navTries)
+            put("hold", hold)
         }
         val raw = suspendCancellableCoroutine<String?> { cont ->
             web.evaluateJavascript(Script.STEP.replace("__CFG__", c.toString())) { if (cont.isActive) cont.resume(it) }

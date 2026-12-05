@@ -7,9 +7,36 @@ package app.checkin.auto
  * working when their markup changes. It does at most one thing per call and reports what it did.
  *
  * `__CFG__` is replaced with a JSON object: email, password, otp, buttons[], dryRun, clicked, nav,
- * tries (how many times a login was already submitted), navTries (attempts to reach the Attendance page).
+ * tries (how many times a login was already submitted), navTries (attempts to reach the Attendance page),
+ * hold (a login was just submitted: wait for it instead of submitting again).
  */
 internal object Script {
+    /**
+     * Runs before Razorpay's own code. A WebView that isn't on screen reports itself hidden and draws
+     * no frames, so animations never finish and some buttons stay invisible. This makes the page
+     * believe it is visible, runs animation callbacks on a timer, and turns CSS animations off.
+     */
+    val AWAKE = """
+(function () {
+  try {
+    Object.defineProperty(Document.prototype, 'visibilityState', { get: function () { return 'visible'; }, configurable: true });
+    Object.defineProperty(Document.prototype, 'hidden', { get: function () { return false; }, configurable: true });
+    Document.prototype.hasFocus = function () { return true; };
+    window.requestAnimationFrame = function (cb) { return window.setTimeout(function () { cb(performance.now()); }, 16); };
+    window.cancelAnimationFrame = function (id) { window.clearTimeout(id); };
+    var css = '*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;' +
+      'transition-duration:0s!important;transition-delay:0s!important}';
+    var add = function () {
+      if (document.getElementById('checkin-awake')) return;
+      var s = document.createElement('style'); s.id = 'checkin-awake'; s.textContent = css;
+      (document.head || document.documentElement).appendChild(s);
+    };
+    add();
+    document.addEventListener('DOMContentLoaded', add);
+  } catch (e) {}
+})();
+"""
+
     val STEP = """
 (function (cfg) {
   try {
@@ -21,6 +48,11 @@ internal object Script {
         if (cs.display === 'none' || cs.visibility === 'hidden') return false;
         if (e.getAttribute('aria-hidden') === 'true') return false;
       }
+      return true;
+    };
+    var displayed = function (el) {
+      if (!el || !el.isConnected) return false;
+      for (var e = el; e && e.nodeType === 1; e = e.parentElement) if (getComputedStyle(e).display === 'none') return false;
       return true;
     };
     var enabled = function (el) { return !el.disabled && el.getAttribute('aria-disabled') !== 'true'; };
@@ -40,30 +72,34 @@ internal object Script {
       });
     };
     var label = function (el) {
-      return norm(el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('title') || '');
+      return norm(el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || el.getAttribute('title') || '');
     };
     var raw = function (el) { return (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 40); };
     var attrs = function (i) {
       return [i.name, i.id, i.placeholder, i.getAttribute('autocomplete'), i.getAttribute('aria-label'),
         i.getAttribute('inputmode'), i.type].join(' ').toLowerCase();
     };
-    var clickables = arr(document.querySelectorAll(
+    var everything = arr(document.querySelectorAll(
       'button, a, [role="button"], [role="menuitem"], [role="tab"], [role="link"], input[type="submit"], input[type="button"]'
-    )).filter(shown);
+    )).filter(displayed);
+    var clickables = everything.filter(shown);
     var is = function (el, words) {
       var l = label(el);
       return words.some(function (w) { return l === w || l === w + 'now'; });
     };
     // first word wins, so earlier words in a list are preferred
-    var find = function (words, all) {
+    var findIn = function (list, words, all) {
       for (var k = 0; k < words.length; k++) {
-        for (var j = 0; j < clickables.length; j++) {
-          var b = clickables[j];
+        for (var j = 0; j < list.length; j++) {
+          var b = list[j];
           if (is(b, [words[k]]) && (all || enabled(b))) return b;
         }
       }
       return null;
     };
+    // visible buttons first; then any on the page with that exact label, because in a WebView that
+    // isn't on screen some pages never finish the animation that makes their buttons visible
+    var find = function (words, all) { return findIn(clickables, words, all) || findIn(everything, words, all); };
     // Check-in "buttons" that are styled boxes rather than real buttons: a short element whose own
     // text is the label and that shows a pointer cursor. Table cells are skipped, so the
     // "Check In" column of the attendance history never counts.
@@ -90,7 +126,7 @@ internal object Script {
 
     // 1. already checked in?
     var doneMatch = /checked[ -]?in (at|successfully|since)|you('ve| have) (already )?checked[ -]?in|check[ -]?in (was )?successful|clocked in at|punched in at/.exec(text);
-    if (!inAny && (outBtn || doneMatch)) {
+    if ((!inAny || cfg.clicked) && (outBtn || doneMatch)) {
       if (outBtn) return { s: 'done', d: 'Razorpay now shows "' + raw(outBtn) + '"', how: 'button' };
       // quote the words around the match, so a wrong reading (e.g. an older day) is easy to spot
       var flat = text.replace(/\s+/g, ' ');
@@ -150,6 +186,7 @@ internal object Script {
       return { s: 'otp_sent' };
     }
 
+    if (pass && cfg.hold) return { s: 'login_wait' };
     if (pass) {
       if (/invalid|incorrect|wrong|does ?n.t match|not match/.test(text) && /password|credential/.test(text) && cfg.tries > 0) return { s: 'bad_login' };
       if (!cfg.email || !cfg.password) return { s: 'no_creds' };

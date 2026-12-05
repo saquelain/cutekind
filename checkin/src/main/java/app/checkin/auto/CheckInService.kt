@@ -144,7 +144,7 @@ class CheckInService : Service() {
                 store.log("Check-in failed: ${outcome.summary}")
                 if (outcome.detail.isNotBlank()) store.log("Details: ${outcome.detail}")
                 val more = if (fails >= Plan.MAX_FAILURES) "Stopped trying for today." else "Will try again in a few minutes."
-                Notifier.problem(this, "Couldn't check you in", "${outcome.summary.trimEnd('.')}. $more Tap to do it yourself.")
+                Notifier.problem(this, "Couldn't check you in", "${outcome.summary.trimEnd('.')}. $more Tap to check in now.")
             }
         }
     }
