@@ -40,6 +40,8 @@ class Store private constructor(context: Context) {
 
     fun log(text: String) = update { it.copy(log = (it.log + LogLine(System.currentTimeMillis(), text)).takeLast(80)) }
 
+    fun saveRun(run: Run) = update { it.copy(runs = (it.runs + run).takeLast(15)) }
+
     fun savePassword(password: String) = update { it.copy(passwordEnc = if (password.isEmpty()) null else Secrets.encrypt(password)) }
 
     fun creds(): Creds? {

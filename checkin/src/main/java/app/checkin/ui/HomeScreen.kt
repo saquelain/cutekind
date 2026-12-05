@@ -109,6 +109,7 @@ class HomeActions(
     val savePassword: (String) -> Unit = {},
     val saveGmailPassword: (String) -> Unit = {},
     val testGmail: () -> Unit = {},
+    val shareRuns: () -> Unit = {},
     val setOfficeHere: () -> Unit = {},
     val askNotifications: () -> Unit = {},
     val askLocation: () -> Unit = {},
@@ -138,6 +139,7 @@ fun HomeScreen(ui: HomeUi, act: HomeActions) {
             OfficeCard(ui, act)
             ScheduleCard(ui, act)
             ActivityCard(ui)
+            RunsCard(ui, act)
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -443,6 +445,47 @@ private fun ActivityCard(ui: HomeUi) {
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                 Text(stamp, Modifier.width(92.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(line.text, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+// ---------- run details ----------
+
+/** Every step of the latest runs, to work out exactly what went wrong. Tap a run to open it. */
+@Composable
+private fun RunsCard(ui: HomeUi, act: HomeActions) {
+    val runs = ui.state.runs.reversed()
+    if (runs.isEmpty()) return
+    var open by rememberSaveable { mutableStateOf<Long?>(runs.first().at) }
+    Section("Run details", Icons.Filled.Info) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Every step of the last ${runs.size} runs. Tap one to open it.", Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FilledTonalButton(onClick = act.shareRuns) { Text("Share") }
+        }
+        runs.forEach { run ->
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            val t = LocalDateTime.ofInstant(Instant.ofEpochMilli(run.at), ZoneId.systemDefault())
+            Row(
+                Modifier.fillMaxWidth().clickable { open = if (open == run.at) null else run.at }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("${t.format(DateTimeFormatter.ofPattern("EEE h:mm a"))} · ${run.kind}", style = MaterialTheme.typography.titleSmall)
+                    Text(run.result.ifBlank { "unfinished" }, style = MaterialTheme.typography.bodySmall,
+                        color = if (run.result.startsWith("failed") || run.result.startsWith("crashed")) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(if (open == run.at) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null)
+            }
+            if (open == run.at) run.lines.forEach { line ->
+                val lt = LocalDateTime.ofInstant(Instant.ofEpochMilli(line.at), ZoneId.systemDefault())
+                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                    Text(lt.format(DateTimeFormatter.ofPattern("h:mm:ss")), Modifier.width(64.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(line.text, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }

@@ -97,7 +97,27 @@ class Automator(
     private val dryRun: Boolean,
     private val say: (String) -> Unit,
 ) {
-    private data class Step(val s: String, val d: String, val b: String, val t: String)
+    private data class Step(val s: String, val d: String, val b: String, val t: String, val n: String = "", val how: String = "")
+
+    private fun describe(s: String) = when (s) {
+        "done" -> "you already checked in"
+        "found" -> "the check-in button"
+        "clicked" -> "the check-in button (pressing it)"
+        "confirm" -> "a confirm dialog"
+        "disabled" -> "a greyed-out check-in button"
+        "login" -> "the login page"
+        "email" -> "the email step of the login"
+        "login_wait" -> "the login page (waiting for the login to go through)"
+        "otp" -> "the OTP page"
+        "otp_sent" -> "the OTP page (entering the OTP)"
+        "bad_login" -> "a wrong email or password message"
+        "bad_otp" -> "an OTP rejected message"
+        "no_creds" -> "a login it has no password for"
+        "nav" -> "no check-in button (looking for Attendance)"
+        "wait" -> "no check-in button yet"
+        "error" -> "a script error"
+        else -> s
+    }
 
     private var pageLoads = 0
     private var lastUrl = ""
@@ -109,6 +129,9 @@ class Automator(
             runCatching { WebViewCompat.addDocumentStartJavaScript(web, Script.AWAKE, setOf("*")) }.getOrNull()
         } else null
         startScript = handler != null
+        val webView = runCatching { WebViewCompat.getCurrentWebViewPackage(web.context)?.versionName }.getOrNull() ?: "unknown"
+        say("Browser: Android WebView $webView; " +
+            (if (startScript) "keep-awake script runs before the page's code" else "keep-awake script runs after each page loads (older WebView)"))
         try {
             loop(timeoutMillis)
         } finally {
@@ -128,6 +151,12 @@ class Automator(
                 if (url != lastUrl) { lastUrl = url; say("Page: ${short(url)}") }
             }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = false
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                if (request.isForMainFrame) say("Page failed to load: ${error.description} (${short(request.url.toString())})")
+            }
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: android.webkit.WebResourceResponse) {
+                if (request.isForMainFrame) say("Razorpay answered HTTP ${response.statusCode} for ${short(request.url.toString())}")
+            }
         }
         say(if (dryRun) "Test run: opening ${short(cfg.url)} (won't tap Check in)" else "Opening ${short(cfg.url)}")
         web.loadUrl(cfg.url)
@@ -145,21 +174,36 @@ class Automator(
         var lastButtons = ""
         var lastText = ""
         var lastPage = ""
+        var seenState = ""
+        var seenHere = ""
+        val described = HashSet<String>()
 
         while (System.currentTimeMillis() < until) {
             delay(1500)
             if (pageLoads == 0) continue
             val hold = loginAt > 0 && System.currentTimeMillis() - loginAt < 12_000
             val r = step(otp = null, hold = hold, clicked = clicks > 0, nav = navTries < 4 && clicks == 0 && idle >= 3, tries = logins, navTries = navTries)
+            // the run record: every change of what the page shows, and a summary the first time a page is seen
+            val here = short(web.url ?: "")
+            if (r.s != seenState || here != seenHere) {
+                say("Sees ${describe(r.s)} on $here (${r.n})")
+                if ((r.s == "wait" || r.s == "nav") && described.add(here)) {
+                    say("Buttons there: ${r.b.ifBlank { "none with text" }.take(240)}")
+                    if (r.t.isNotBlank()) say("Text there: ${r.t.take(240)}")
+                }
+                seenState = r.s
+                seenHere = here
+            }
+            if (r.s == "error") say("Script error detail: ${r.d.take(200)}")
             when (r.s) {
                 "done" -> {
                     say(r.d)
                     return Outcome.CheckedIn(already = clicks == 0, summary = r.d)
                 }
-                "found" -> return Outcome.Found("Found the \"${r.d}\" button (outlined in red). A real run would tap it.")
+                "found" -> return Outcome.Found("Found the \"${r.d}\" button (${r.how}, outlined in red). A real run would tap it.")
                 "clicked" -> {
                     clicks++
-                    say("Tapped \"${r.d}\"")
+                    say("Pressed \"${r.d}\" (${r.how})")
                     if (clicks > 3) return Outcome.Failed("Tapped \"${r.d}\" 3 times but Razorpay never showed you as checked in")
                     goneAfterClick = 0
                     delay(2500)
@@ -173,7 +217,7 @@ class Automator(
                 "login", "email" -> {
                     logins++
                     loginAt = System.currentTimeMillis()
-                    say(if (r.s == "login") "Logging in as ${creds?.email}" else "Entering email ${creds?.email}")
+                    say((if (r.s == "login") "Filled in email and password, " else "Filled in the email, ") + r.how.ifBlank { "submitted" })
                     if (logins > 4) return Outcome.Failed("Logged in several times but Razorpay kept showing the login page")
                     delay(3000)
                 }
@@ -208,12 +252,13 @@ class Automator(
                     Notifier.cancelOtp(web.context)
                     if (code == null) return Outcome.Failed("Razorpay asked for the OTP and none came in within 4 minutes")
                     otps++
-                    say("Got the OTP, entering it")
-                    step(otp = code, clicked = false, nav = false, tries = logins, navTries = navTries)
+                    say("Got the OTP (${code.length} digits)")
+                    val sent = step(otp = code, clicked = false, nav = false, tries = logins, navTries = navTries)
+                    say(if (sent.s == "otp_sent") "Entered the OTP, ${sent.how.ifBlank { "submitted" }}" else "Couldn't enter the OTP: the page showed ${describe(sent.s)}")
                     until = maxOf(until, System.currentTimeMillis() + 90_000)
                     delay(3000)
                 }
-                "otp_sent" -> delay(2000)
+                "otp_sent" -> { say("Entered the OTP, ${r.how.ifBlank { "submitted" }}"); delay(2000) }
                 "login_wait" -> Unit
                 "nav" -> {
                     navTries++
@@ -264,7 +309,7 @@ class Automator(
         return runCatching {
             val o = Json.parseToJsonElement(raw ?: "null").jsonObject
             fun f(k: String) = o[k]?.jsonPrimitive?.contentOrNull.orEmpty()
-            Step(f("s"), f("d"), f("b"), f("t"))
+            Step(f("s"), f("d"), f("b"), f("t"), f("n"), f("how"))
         }.getOrElse { Step("wait", "", "", "") }
     }
 

@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- only to note Wi-Fi / mobile data / offline in the run record -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- "am I near the office?" between the start of the window and the deadline -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />

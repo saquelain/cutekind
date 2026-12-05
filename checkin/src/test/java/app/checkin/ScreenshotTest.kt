@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.checkin.data.Config
 import app.checkin.data.Day
 import app.checkin.data.LogLine
+import app.checkin.data.Run
 import app.checkin.data.State
 import app.checkin.ui.CheckinTheme
 import app.checkin.ui.HomeActions
@@ -76,7 +77,12 @@ class ScreenshotTest {
         "04_failed_dark",
         HomeUi(
             State(config = ready, passwordEnc = "x",
-                log = listOf(LogLine(millis(monday.atTime(10, 8)), "Check-in failed: Razorpay asked for the OTP, but no OTP email notification arrived within 2 minutes"))),
+                log = listOf(LogLine(millis(monday.atTime(10, 8)), "Check-in failed: Razorpay asked for the OTP, but no OTP email notification arrived within 2 minutes")),
+                runs = listOf(Run(millis(monday.atTime(10, 8)), "Alarm", listOf(
+                    LogLine(millis(monday.atTime(10, 8)), "Woke up for the alarm set for 10:08:00 AM, 2 s late"),
+                    LogLine(millis(monday.atTime(10, 8)), "Location: 40 m from the office (counts within 300 m), accurate to 12 m"),
+                    LogLine(millis(monday.atTime(10, 9)), "Sees the OTP page on payroll.razorpay.com/verify-2fa-otp (3 of 5 buttons visible, page visible)"),
+                ), "failed: Razorpay asked for the OTP and none came in within 4 minutes"))),
             Day(date = monday.toString(), failures = 4, deadlineTries = 4), monday.atTime(10, 30), Perms(),
         ),
         dark = true,

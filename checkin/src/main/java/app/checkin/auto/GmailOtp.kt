@@ -70,11 +70,21 @@ object GmailOtp {
     /** Polls Gmail until an OTP email received at or after [sinceMillis] shows up. */
     suspend fun await(email: String, appPassword: String, sinceMillis: Long, timeoutMillis: Long, say: (String) -> Unit): String? {
         val until = System.currentTimeMillis() + timeoutMillis
+        var checks = 0
         while (System.currentTimeMillis() < until) {
             try {
                 val f = latest(email, appPassword)
+                checks++
                 // allow for the phone's clock and Gmail's differing by up to a minute
-                if (f.code != null && (f.receivedAt ?: 0) >= sinceMillis - 60_000) return f.code
+                val fresh = f.code != null && (f.receivedAt ?: 0) >= sinceMillis - 60_000
+                if (fresh) {
+                    say("Gmail: found the OTP email (received ${f.receivedAt?.let { app.checkin.data.Trace.time(it) }}, check $checks)")
+                    return f.code
+                }
+                if (checks == 1) say(
+                    if (f.code == null) "Gmail: no Razorpay OTP email from the last hour yet, checking every 5 s"
+                    else "Gmail: newest OTP email is older (received ${f.receivedAt?.let { app.checkin.data.Trace.time(it) }}), waiting for a new one",
+                )
             } catch (e: Problem) {
                 say(e.message ?: "Gmail error")
                 if (e.message?.contains("app password") == true) return null

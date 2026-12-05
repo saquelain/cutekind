@@ -34,6 +34,7 @@ import app.checkin.auto.OtpListener
 import app.checkin.auto.Scheduler
 import app.checkin.data.Config
 import app.checkin.data.Store
+import app.checkin.data.Trace
 import app.checkin.ui.BrowserMode
 import app.checkin.ui.BrowserScreen
 import app.checkin.ui.CheckinTheme
@@ -92,6 +93,7 @@ class MainActivity : ComponentActivity() {
                                 screen = Screen.Home
                             },
                             onOutcome = ::recordVisibleRun,
+                            record = { trace, result -> trace.finish(store, result) },
                         )
                     }
                 }
@@ -146,6 +148,15 @@ class MainActivity : ComponentActivity() {
             if (it.isNotBlank()) testGmail()
         },
         testGmail = ::testGmail,
+        shareRuns = {
+            val text = Trace.text(store.state.value.runs)
+            startActivity(Intent.createChooser(
+                Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, "Check-in run details")
+                    .putExtra(Intent.EXTRA_TEXT, text.ifBlank { "No runs recorded yet" }),
+                "Share run details",
+            ))
+        },
         setOfficeHere = ::setOfficeHere,
         askNotifications = { if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) },
         askLocation = {

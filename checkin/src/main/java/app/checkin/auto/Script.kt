@@ -39,6 +39,8 @@ internal object Script {
 
     val STEP = """
 (function (cfg) {
+  var meta = {};
+  var r = (function () {
   try {
     var norm = function (s) { return (s || '').toLowerCase().replace(/[^a-z]/g, ''); };
     var shown = function (el) {
@@ -83,6 +85,10 @@ internal object Script {
       'button, a, [role="button"], [role="menuitem"], [role="tab"], [role="link"], input[type="submit"], input[type="button"]'
     )).filter(displayed);
     var clickables = everything.filter(shown);
+    meta.v = clickables.length; meta.a = everything.length;
+    var kind = function (el) {
+      return clickables.indexOf(el) >= 0 ? 'visible button' : everything.indexOf(el) >= 0 ? 'hidden-looking button' : 'styled box';
+    };
     var is = function (el, words) {
       var l = label(el);
       return words.some(function (w) { return l === w || l === w + 'now'; });
@@ -152,10 +158,10 @@ internal object Script {
       if (cfg.dryRun) {
         inBtn.style.outline = '4px solid #E53935';
         inBtn.style.outlineOffset = '2px';
-        return { s: 'found', d: raw(inBtn) };
+        return { s: 'found', d: raw(inBtn), how: kind(inBtn) };
       }
       inBtn.click();
-      return { s: 'clicked', d: raw(inBtn) };
+      return { s: 'clicked', d: raw(inBtn), how: kind(inBtn) };
     }
     if (inAny) return { s: 'disabled', d: raw(inAny) };
 
@@ -183,7 +189,7 @@ internal object Script {
       else setVal(otpField, cfg.otp);
       var go = find(['verify', 'verifyotp', 'verifyandproceed', 'verifyandlogin', 'submit', 'continue', 'login', 'signin', 'proceed', 'confirm', 'next']);
       if (go) go.click(); else submitFrom(otpField || boxes[boxes.length - 1]);
-      return { s: 'otp_sent' };
+      return { s: 'otp_sent', how: go ? 'pressed "' + raw(go) + '" (' + kind(go) + ')' : 'submitted the form (no button found)' };
     }
 
     if (pass && cfg.hold) return { s: 'login_wait' };
@@ -194,14 +200,14 @@ internal object Script {
       setVal(pass, cfg.password);
       var login = find(['login', 'signin', 'loginwithpassword', 'continue', 'next', 'submit', 'proceed']);
       if (login) login.click(); else submitFrom(pass);
-      return { s: 'login' };
+      return { s: 'login', how: login ? 'pressed "' + raw(login) + '" (' + kind(login) + ')' : 'submitted the form (no button found)' };
     }
     if (email && /log ?in|sign ?in/.test(text)) {
       if (!cfg.email) return { s: 'no_creds' };
       if (email.value !== cfg.email) setVal(email, cfg.email);
       var next = find(['loginwithpassword', 'usepassword', 'continue', 'next', 'proceed', 'login', 'signin']);
       if (next) next.click(); else submitFrom(email);
-      return { s: 'email' };
+      return { s: 'email', how: next ? 'pressed "' + raw(next) + '" (' + kind(next) + ')' : 'submitted the form (no button found)' };
     }
 
     // 5. maybe the button lives on the attendance page
@@ -249,6 +255,10 @@ internal object Script {
   } catch (e) {
     return { s: 'error', d: String(e) };
   }
+  })();
+  // for the run record: how much of the page counts as visible
+  r.n = (meta.v || 0) + ' of ' + (meta.a || 0) + ' buttons visible, page ' + document.visibilityState;
+  return r;
 })(__CFG__)
 """
 }

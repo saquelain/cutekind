@@ -44,6 +44,7 @@ import app.checkin.auto.Outcome
 import app.checkin.auto.Web
 import app.checkin.data.Config
 import app.checkin.data.Creds
+import app.checkin.data.Trace
 
 enum class BrowserMode { MANUAL, TEST, RUN }
 
@@ -61,6 +62,7 @@ fun BrowserScreen(
     onBack: () -> Unit,
     onCheckedIn: () -> Unit,
     onOutcome: (Outcome) -> Unit = {},
+    record: (Trace, String) -> Unit = { _, _ -> },
 ) {
     val test = mode != BrowserMode.MANUAL
     val context = LocalContext.current
@@ -76,7 +78,13 @@ fun BrowserScreen(
         running = true
         result = null
         log.clear()
-        val out = Automator(web, cfg, creds(), dryRun = mode == BrowserMode.TEST) { log.add(it) }.run()
+        val trace = Trace(if (mode == BrowserMode.TEST) "Test run" else "Check in on screen")
+        val out = Automator(web, cfg, creds(), dryRun = mode == BrowserMode.TEST) { log.add(it); trace.add(it) }.run()
+        record(trace, when (out) {
+            is Outcome.CheckedIn -> if (out.already) "already checked in" else "checked in"
+            is Outcome.Found -> "found the button"
+            is Outcome.Failed -> "failed: ${out.summary}"
+        })
         result = out
         running = false
         if (mode == BrowserMode.RUN) onOutcome(out)

@@ -43,11 +43,17 @@ data class Day(
 @Serializable
 data class LogLine(val at: Long, val text: String)
 
+/** Everything one run did, step by step, so a failure can be explained afterwards. */
+@Serializable
+data class Run(val at: Long, val kind: String, val lines: List<LogLine> = emptyList(), val result: String = "")
+
 @Serializable
 data class State(
     val config: Config = Config(),
     val day: Day = Day(),
     val log: List<LogLine> = emptyList(),
+    /** The latest runs, newest last. */
+    val runs: List<Run> = emptyList(),
     /** The Razorpay password, encrypted with a key that never leaves the phone's keystore. */
     val passwordEnc: String? = null,
     /** Optional Gmail app password, encrypted the same way, for reading the OTP email over IMAP. */
