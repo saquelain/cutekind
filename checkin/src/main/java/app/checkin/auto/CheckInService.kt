@@ -99,6 +99,14 @@ class CheckInService : Service() {
         trace.add("Today: window ${hhmm(start)} to ${hhmm(deadline)}, " +
             (if (day.done) "already checked in at ${day.checkedInAt}, " else "") +
             "${day.failures} failed tries so far. Decided: ${act.name.lowercase().replace('_', ' ')}")
+        if ((act == Act.CHECK_IF_NEAR || act == Act.CHECK_IN_ANYWAY) && !Phone.locationOn(this) && !day.locationWarned) {
+            store.day { it.copy(locationWarned = true) }
+            store.log("The phone's Location is off: told you to turn it on")
+            trace.add("Phone's Location is off: sent a notification asking you to turn it on")
+            Notifier.warn(this, "Turn on Location for check-in",
+                "Your phone's Location is off, so the app can't tell when you reach the office, and Razorpay " +
+                    "probably needs your location to record a check-in. Without it, the check-in at ${hhmm(deadline)} may not go through.")
+        }
         return when (act) {
             Act.NONE -> "nothing to do"
             Act.CHECK_IF_NEAR -> {

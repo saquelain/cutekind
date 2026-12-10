@@ -97,7 +97,7 @@ class Automator(
     private val dryRun: Boolean,
     private val say: (String) -> Unit,
 ) {
-    private data class Step(val s: String, val d: String, val b: String, val t: String, val n: String = "", val how: String = "")
+    private data class Step(val s: String, val d: String, val b: String, val t: String, val n: String = "", val how: String = "", val ev: String = "", val m: String = "")
 
     private fun describe(s: String) = when (s) {
         "done" -> "you already checked in"
@@ -123,6 +123,9 @@ class Automator(
     private var lastUrl = ""
 
     private var startScript = false
+    private var lastMessage = ""
+    /** Razorpay wanted the location and couldn't get it: the likely reason a check-in doesn't go through. */
+    private var noLocation = false
 
     suspend fun run(timeoutMillis: Long = 150_000): Outcome = withContext(Dispatchers.Main) {
         val handler = if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -141,6 +144,18 @@ class Automator(
     }
 
     private suspend fun loop(timeoutMillis: Long): Outcome {
+        val context = web.context
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+                val allowed = Locator.allowed(context)
+                val on = Phone.locationOn(context)
+                if (!allowed || !on) noLocation = true
+                say("Razorpay asked to use your location: " +
+                    (if (allowed) "allowed" else "refused, because the app has no location permission") +
+                    (if (on) "" else "; the phone's Location is OFF, so there is none to give"))
+                callback.invoke(origin, allowed, false)
+            }
+        }
         web.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 if (!startScript) view.evaluateJavascript(Script.AWAKE, null)
@@ -169,6 +184,7 @@ class Automator(
         var idle = 0
         var greyed = 0
         var goneAfterClick = 0
+        var reloaded = false
         var navTries = 0
         var loginAt = 0L
         var lastButtons = ""
@@ -191,6 +207,7 @@ class Automator(
                     say("Buttons there: ${r.b.ifBlank { "none with text" }.take(240)}")
                     if (r.t.isNotBlank()) say("Text there: ${r.t.take(240)}")
                 }
+                if (r.s == "disabled" && r.t.isNotBlank()) say("Next to the button: ${r.t.take(200)}")
                 seenState = r.s
                 seenHere = here
             }
@@ -206,13 +223,22 @@ class Automator(
                     say("Pressed \"${r.d}\" (${r.how})")
                     if (clicks > 3) return Outcome.Failed("Tapped \"${r.d}\" 3 times but Razorpay never showed you as checked in")
                     goneAfterClick = 0
+                    greyed = 0
                     delay(2500)
                 }
                 "confirm" -> { say("Confirmed with \"${r.d}\""); delay(2500) }
                 "disabled" -> {
+                    // a greyed-out button after the press is NOT proof: on 8-11 Dec it stayed greyed and
+                    // Razorpay never recorded the check-in. Only "Check Out" (or Razorpay saying so) counts.
                     greyed++
-                    if (clicks > 0 && greyed >= 4) return Outcome.CheckedIn(false, "Tapped Check in; the button is now greyed out")
-                    if (greyed >= 8) return Outcome.Failed("Razorpay's \"${r.d}\" button is greyed out, so it can't be tapped")
+                    if (clicks > 0 && greyed >= 12) {
+                        if (!reloaded) {
+                            reloaded = true
+                            greyed = 0
+                            reload(); until = maxOf(until, System.currentTimeMillis() + 45_000)
+                        } else return Outcome.Failed(notDone("Pressed Check In, but Razorpay only greyed the button out and never showed Check Out"))
+                    }
+                    if (clicks == 0 && greyed >= 8) return Outcome.Failed("Razorpay's \"${r.d}\" button is greyed out, so it can't be tapped")
                 }
                 "login", "email" -> {
                     logins++
@@ -272,7 +298,13 @@ class Automator(
                     lastButtons = r.b
                     lastText = r.t
                     lastPage = r.d
-                    if (clicks > 0 && ++goneAfterClick >= 3) return Outcome.CheckedIn(false, "Tapped Check in and the button went away")
+                    if (clicks > 0 && ++goneAfterClick >= 3) {
+                        if (!reloaded) {
+                            reloaded = true
+                            goneAfterClick = 0
+                            reload(); until = maxOf(until, System.currentTimeMillis() + 45_000)
+                        } else return Outcome.Failed(notDone("Pressed Check In; the button went away but Razorpay never showed Check Out"))
+                    }
                 }
                 "error" -> say("Page script error: ${r.d}")
             }
@@ -280,13 +312,22 @@ class Automator(
         val detail = "Page: ${short(lastPage)}. Buttons: ${lastButtons.ifBlank { "none" }}. Text: ${lastText.ifBlank { "none" }}"
         return Outcome.Failed(
             when {
-                clicks > 0 -> "Tapped Check in but couldn't confirm it worked. Please check Razorpay."
+                clicks > 0 -> notDone("Tapped Check in but Razorpay never showed Check Out")
                 navTries > 0 -> "Opened the Attendance page but couldn't find a check-in button on it"
                 else -> "Couldn't find a check-in button or the Attendance page"
             },
             detail,
         ).also { say("What the page showed: $detail") }
     }
+
+    private suspend fun reload() {
+        say("Reloading the Attendance page to see whether the check-in went through")
+        web.reload()
+        delay(3000)
+    }
+
+    private fun notDone(what: String) =
+        if (noLocation) "$what. Razorpay couldn't get your location: turn on Location on the phone" else "$what. Please check Razorpay"
 
     private suspend fun step(otp: String?, clicked: Boolean, nav: Boolean, tries: Int, navTries: Int = 0, hold: Boolean = false): Step {
         // never type the password anywhere but Razorpay's own site
@@ -309,8 +350,17 @@ class Automator(
         return runCatching {
             val o = Json.parseToJsonElement(raw ?: "null").jsonObject
             fun f(k: String) = o[k]?.jsonPrimitive?.contentOrNull.orEmpty()
-            Step(f("s"), f("d"), f("b"), f("t"), f("n"), f("how"))
-        }.getOrElse { Step("wait", "", "", "") }
+            Step(f("s"), f("d"), f("b"), f("t"), f("n"), f("how"), f("ev"), f("m"))
+        }.getOrElse { Step("wait", "", "", "") }.also { r ->
+            r.ev.lines().filter { it.isNotBlank() }.forEach { line ->
+                if (line.startsWith("Razorpay could not get your location")) noLocation = true
+                say("Page did: $line")
+            }
+            if (r.m != lastMessage) {
+                lastMessage = r.m
+                if (r.m.isNotBlank()) say("On screen: ${r.m}")
+            }
+        }
     }
 
     private fun short(url: String) = url.removePrefix("https://").removePrefix("http://").take(60)

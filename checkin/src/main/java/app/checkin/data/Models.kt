@@ -36,6 +36,8 @@ data class Day(
     val failures: Int = 0,
     val deadlineTries: Int = 0,
     val reminded: Boolean = false,
+    /** Already told you today that the phone's Location is off. */
+    val locationWarned: Boolean = false,
 ) {
     val done get() = checkedInAt != null
 }

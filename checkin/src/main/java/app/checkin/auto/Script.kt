@@ -34,6 +34,75 @@ internal object Script {
     add();
     document.addEventListener('DOMContentLoaded', add);
   } catch (e) {}
+  // For the run record: what Razorpay's own code does — location requests, the requests it sends
+  // (address and answer only, never what was sent), and pop-ups. The page step collects them.
+  try {
+    var ev = window.__ckEv = window.__ckEv || [];
+    var last = '';
+    var note = function (s) { if (s === last || ev.length >= 40) return; last = s; ev.push(s); };
+    var path = function (u) {
+      try { var x = new URL(u, location.href); return (x.host === location.host ? '' : x.host) + x.pathname; }
+      catch (e) { return String(u).slice(0, 60); }
+    };
+    var said = function (t) {
+      try {
+        var j = typeof t === 'string' ? JSON.parse(t) : t;
+        var m = j && (j.message || (j.error && (j.error.description || j.error.message || j.error)) || j.description || j.msg);
+        return typeof m === 'string' ? m.slice(0, 120) : '';
+      } catch (e) { return ''; }
+    };
+    var api = function (m, u) {
+      m = String(m || 'GET').toUpperCase();
+      return m !== 'GET' && m !== 'OPTIONS' && m !== 'HEAD' &&
+        !/sentry|segment|analytics|track|collect|metric|lumberjack|clevertap|mixpanel|amplitude|hotjar|datadog|beacon|telemetry/i.test(String(u));
+    };
+    var g = navigator.geolocation;
+    if (g) ['getCurrentPosition', 'watchPosition'].forEach(function (name) {
+      var orig = g[name] && g[name].bind(g);
+      if (!orig) return;
+      g[name] = function (ok, fail, opts) {
+        note('Razorpay asked for your location');
+        return orig(function (p) {
+          note('Razorpay got your location (accurate to ' + Math.round(p.coords.accuracy) + ' m)');
+          if (ok) ok(p);
+        }, function (e) {
+          note('Razorpay could not get your location: ' + ((e && e.message) || 'error ' + (e && e.code)));
+          if (fail) fail(e);
+        }, opts);
+      };
+    });
+    if (window.fetch) {
+      var of = window.fetch;
+      window.fetch = function (input, init) {
+        var u = typeof input === 'string' ? input : (input && input.url) || String(input);
+        var m = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+        var p = of.apply(this, arguments);
+        if (api(m, u)) p.then(function (res) {
+          if (res.ok) { note(m + ' ' + path(u) + ' -> ' + res.status); return; }
+          res.clone().text().then(function (t) {
+            var s = said(t); note(m + ' ' + path(u) + ' -> ' + res.status + (s ? ': ' + s : ''));
+          }, function () { note(m + ' ' + path(u) + ' -> ' + res.status); });
+        }, function (e) { note(m + ' ' + path(u) + ' failed: ' + e); });
+        return p;
+      };
+    }
+    var XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (m, u) { this.__ck = [String(m).toUpperCase(), String(u)]; return XO.apply(this, arguments); };
+    XMLHttpRequest.prototype.send = function () {
+      var x = this, k = x.__ck;
+      if (k && api(k[0], k[1])) x.addEventListener('loadend', function () {
+        var s = '';
+        if (!(x.status >= 200 && x.status < 300)) {
+          try { s = said(x.responseType === '' || x.responseType === 'text' ? x.responseText : x.response); } catch (e) {}
+        }
+        note(k[0] + ' ' + path(k[1]) + ' -> ' + (x.status || 'no answer') + (s ? ': ' + s : ''));
+      });
+      return XS.apply(this, arguments);
+    };
+    // a page that isn't on screen can't show a pop-up: answer it and record what it said
+    window.alert = function (m) { note('Pop-up: "' + String(m).slice(0, 150) + '"'); };
+    window.confirm = function (m) { note('Pop-up asked "' + String(m).slice(0, 150) + '"; answered OK'); return true; };
+  } catch (e) {}
 })();
 """
 
@@ -153,17 +222,26 @@ internal object Script {
     }
 
     // 3. the check-in button itself
+    var around = function (el) {
+      for (var e = el, k = 0; e && k < 5; e = e.parentElement, k++) {
+        var t = (e.innerText || '').replace(/\s+/g, ' ').trim();
+        if (t.length > 40 || !e.parentElement) return t.slice(0, 200);
+      }
+      return '';
+    };
     if (inBtn) {
+      var same = everything.filter(function (b) { return is(b, IN); }).length;
+      var which = kind(inBtn) + (same > 1 ? ', one of ' + same + ' with that label' : '');
       inBtn.scrollIntoView({ block: 'center' });
       if (cfg.dryRun) {
         inBtn.style.outline = '4px solid #E53935';
         inBtn.style.outlineOffset = '2px';
-        return { s: 'found', d: raw(inBtn), how: kind(inBtn) };
+        return { s: 'found', d: raw(inBtn), how: which };
       }
       inBtn.click();
-      return { s: 'clicked', d: raw(inBtn), how: kind(inBtn) };
+      return { s: 'clicked', d: raw(inBtn), how: which };
     }
-    if (inAny) return { s: 'disabled', d: raw(inAny) };
+    if (inAny) return { s: 'disabled', d: raw(inAny), t: around(inAny) };
 
     // 4. login and OTP screens
     var inputs = arr(document.querySelectorAll('input, textarea')).filter(function (i) {
@@ -258,6 +336,15 @@ internal object Script {
   })();
   // for the run record: how much of the page counts as visible
   r.n = (meta.v || 0) + ' of ' + (meta.a || 0) + ' buttons visible, page ' + document.visibilityState;
+  // what Razorpay's code did since the last look, and any message on screen (toast, alert banner)
+  r.ev = (window.__ckEv || []).splice(0).join('\n');
+  try {
+    var msgs = Array.prototype.slice.call(document.querySelectorAll(
+      '[role="alert"], [role="alertdialog"], [aria-live="assertive"], [class*="toast" i], [class*="snackbar" i], [class*="notification" i]'
+    )).map(function (e) { return (e.innerText || '').replace(/\s+/g, ' ').trim(); })
+      .filter(function (t, i, a) { return t && t.length < 200 && a.indexOf(t) === i; });
+    r.m = msgs.join(' | ').slice(0, 240);
+  } catch (e) {}
   return r;
 })(__CFG__)
 """

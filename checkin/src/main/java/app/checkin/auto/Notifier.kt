@@ -23,6 +23,7 @@ object Notifier {
     private const val ID_PROBLEM = 2
     const val ID_WORKING = 3
     private const val ID_OTP = 4
+    private const val ID_WARN = 5
     const val OTP_KEY = "otp"
 
     private fun channels(context: Context): NotificationManager {
@@ -102,6 +103,18 @@ object Notifier {
     fun clearProblem(context: Context) = channels(context).cancel(ID_PROBLEM)
 
     fun cancelOtp(context: Context) = channels(context).cancel(ID_OTP)
+
+    /** Something you should fix before the app can do its job (opens the app, not Razorpay). */
+    fun warn(context: Context, title: String, text: String) {
+        if (!allowed(context)) return
+        channels(context).notify(ID_WARN, NotificationCompat.Builder(context, PROBLEM)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title).setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open(context, false)).setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build())
+    }
 
     fun problem(context: Context, title: String, text: String) {
         if (!allowed(context)) return
